@@ -1,3 +1,13 @@
+# OptiScaler MFG
+
+Rimliya 维护的 Windows x64 MFG 定制版，基于 [OptiScaler](https://github.com/optiscaler/OptiScaler)，集成 [dashdogy 的 MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker)。支持通过 DLSS-G 接口使用 XeMFG 动态多帧生成，也可在支持的硬件上选择 NVIDIA DLSS-G。
+
+- [下载 MFG 定制版（Releases）](https://github.com/Rimliya/OptiScaler-MFG/releases) · 完整安装请选择对应版本的 `user-signed.zip`。
+- [20261209 + MFG-Unlocker 1.7.3 移植与验证报告](docs/reports/OptiScaler-20261209-MFG-port-and-validation.md)
+- [从源码编译及合入上游更新](BUILD-MFG.md)
+
+## 上游 OptiScaler 项目说明
+
 <div align="center">
 
   ![Logo](https://github.com/user-attachments/assets/c7dad5da-0b29-4710-8a57-b58e4e407abd)
