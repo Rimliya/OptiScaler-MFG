@@ -36,6 +36,9 @@ enum class GameQuirk : uint64_t
     PadToMaxUpscaleSize, // FFX inputs: DLSS/XeSS stay at the max upscale size, padded inputs instead of a recreation
                          // for every upscaleSize change (Split Fiction)
     DeferStreamlineUntilRenderApi, // RDR2 creates D3D12 probe devices even when rendering with Vulkan
+    VulkanDlssgSingleQueueFamily,
+    SkipPresentWorkOnRemovedDevice,
+    SuspendAmdXeFGWithRtss,
     // Don't forget to add the new entry to printQuirks
     _
 };

@@ -19,6 +19,7 @@
 #include "detours/detours.h"
 #include <shaders/reproject/mouseInputs/InputCollection.h>
 
+#include <fstream>
 #include <intrin.h>
 #include <psapi.h>
 #pragma intrinsic(_ReturnAddress)
@@ -66,6 +67,40 @@ static void* FindExport(HMODULE module, const char* name)
                            });
 
     return context.code;
+}
+
+// A plugin's hooks reach it only through the interposer's own table, keyed by these names. Without the file there's
+// no telling, so it counts as missing.
+static bool InterposerHasHook(const std::wstring& interposerPath, std::string_view hookName)
+{
+    if (interposerPath.empty())
+        return false;
+
+    std::ifstream file(std::filesystem::path(interposerPath), std::ios::binary);
+
+    if (!file)
+        return false;
+
+    const std::string image((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    return image.find(hookName) != std::string::npos;
+}
+
+// Streamline refuses any plugin newer than the game's interposer for these application IDs
+// (ENABLE_DISALLOW_NEWER_PLUGINS_WAR, isLoadingAllowed in sl.plugin/plugin.cpp): COD Black Ops 6 (Modern Warfare 4
+// uses its ID), F1 24, Modern Warfare III (2023) and the Battlefield 6 open beta. The streamline folder's plugins
+// would load none of DLSS, Reflex or DLSSG there.
+static bool RefusesNewerPlugins(uint32_t applicationId)
+{
+    switch (applicationId)
+    {
+    case 0x0623e7c8:
+    case 0x0616fc0b:
+    case 0x061198bf:
+    case 0x06323d82:
+        return true;
+    default:
+        return false;
+    }
 }
 
 // Plugin may fail (denylist etc.) and leave pluginJSON empty
@@ -296,6 +331,48 @@ sl::Result StreamlineHooks::hkslInit(const sl::Preferences& pref, uint64_t sdkVe
                         }
                     }
                 }
+            }
+        }
+
+        // MW4 (1.7.1 RC): with the streamline folder's 2.14.16 plugins Streamline refused every plugin for the game's
+        // application ID, so DLSS and DLSSG were gone from the menu. Vulkan games go through the same check.
+        if (hasNewerPlugin && RefusesNewerPlugins(localPref.applicationId))
+        {
+            LOG_WARN("Streamline refuses plugins newer than the game's for application id 0x{:08x}, the game keeps "
+                     "its own",
+                     localPref.applicationId);
+
+            ImGui::InsertNotification({ ImGuiToastType::Warning, 20000,
+                                        "Streamline refuses newer plugins for this game, so it keeps its own instead "
+                                        "of the ones in OptiScaler's streamline folder. For more generated frames use "
+                                        "the DLSSG FG input." });
+
+            hasNewerPlugin = false;
+        }
+
+        // The streamline folder's DLSSG (2.14.16) gives its swapchain more buffers than the game asked for and hides
+        // them behind IDXGISwapChain::GetDesc. The game's interposer 2.2.1 (Like a Dragon: Pirate Yakuza in Hawaii) has no
+        // such hook: the game saw 6 buffers instead of 3, its GetBuffer for the fourth failed and the game crashed in the
+        // driver. Vulkan swapchains don't go through it.
+        if (hasNewerPlugin && renderApi != sl::RenderAPI::eVulkan)
+        {
+            const auto interposerPath =
+                hookedInterposerPath.empty() ? GetModulePath(hookedInterposerModule) : hookedInterposerPath;
+
+            if (!InterposerHasHook(interposerPath, "IDXGISwapChain_GetDesc"))
+            {
+                const auto& slVersion = State::Instance().streamlineVersion;
+
+                LOG_WARN("The game's Streamline {}.{}.{} has no swapchain GetDesc hook for the streamline folder's "
+                         "plugins, the game keeps its own",
+                         slVersion.major, slVersion.minor, slVersion.patch);
+
+                ImGui::InsertNotification({ ImGuiToastType::Warning, 20000,
+                                            "The game's Streamline is too old for the plugins in OptiScaler's "
+                                            "streamline folder, the game keeps its own. For more generated frames "
+                                            "use the DLSSG FG input." });
+
+                hasNewerPlugin = false;
             }
         }
 

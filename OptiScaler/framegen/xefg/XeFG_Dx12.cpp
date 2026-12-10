@@ -12,6 +12,8 @@
 
 #include <DirectXMath.h>
 
+#include <atomic>
+
 using namespace DirectX;
 
 void XeFG_Dx12::xefgLogCallback(const char* message, xefg_swapchain_logging_level_t level, void* userData)
@@ -742,8 +744,8 @@ bool XeFG_Dx12::Dispatch()
 
         // Dynamic MFG, the game's wait in the present path is its last present
         const HWND window = _hwnd != nullptr ? _hwnd : state.currentSwapchainDesc.OutputWindow;
-        const auto dynamic =
-            _dynamic.Update(targetCount, _framesToInterpolate, _generationOff, state.lastFGPresentMs, window);
+        const auto dynamic = _dynamic.Update(XeFG_DynamicMFG::XeFGSettings(), targetCount, _framesToInterpolate,
+                                             _generationOff, state.lastFGPresentMs, window);
         const bool dynamicChange = dynamic.ownChange;
 
         // 1X: frame generation off. XeFG keeps its count, so nothing is rebuilt, and turns back on in microseconds;
@@ -1436,6 +1438,25 @@ bool XeFG_Dx12::SetResource(Dx12Resource* inputResource)
 
     if ((type == FG_ResourceType::Depth || type == FG_ResourceType::Velocity) && _frameResources[fIndex].contains(type))
     {
+        // XeFG takes one tag of a type per frame and answers another with OPERATION_IN_PROGRESS, which would turn FG
+        // off below, so the first stands. One line per type and outcome shows what a game's second tag changes.
+        if (inputResource->streamlineTag)
+        {
+            const auto& first = _frameResources[fIndex][type];
+            const bool same = first.resource == inputResource->resource && first.width == inputResource->width &&
+                              first.height == inputResource->height;
+
+            static std::atomic<bool> noted[2][2] {};
+            if (!noted[type == FG_ResourceType::Velocity ? 1 : 0][same ? 1 : 0].exchange(true))
+            {
+                LOG_INFO("Streamline re-tagged {} for one frame: {:X} {}x{} state {:X} -> {:X} {}x{} state {:X}, {}",
+                         magic_enum::enum_name(type), (size_t) first.resource, first.width, first.height,
+                         (UINT) first.state, (size_t) inputResource->resource, inputResource->width,
+                         inputResource->height, (UINT) inputResource->state,
+                         same ? "the same resource" : "a different resource, keeping the first");
+            }
+        }
+
         return false;
     }
 

@@ -35,6 +35,9 @@ void DLSSG_Common::Activate()
 
         UpdateTarget();
         _isActive = true;
+
+        // FG back on: Dynamic MFG starts its averages over but keeps what it learned
+        _dynamic.Restart();
     }
 }
 
@@ -93,7 +96,7 @@ int DLSSG_Common::TargetCount() const
                       std::max(_maxInterpolationCount, 1));
 }
 
-bool DLSSG_Common::SetOptions(bool gameMarkersReachStreamline)
+bool DLSSG_Common::SetOptions(bool gameMarkersReachStreamline, HWND window)
 {
     auto config = Config::Instance();
 
@@ -104,7 +107,8 @@ bool DLSSG_Common::SetOptions(bool gameMarkersReachStreamline)
                  _maxInterpolationCount);
     }
 
-    const int targetCount = TargetCount();
+    const auto targetCount = _dynamic.Update(XeFG_DynamicMFG::DLSSGSettings(), TargetCount(), _framesToInterpolate,
+                                             false, State::Instance().lastFGPresentMs, window).count;
 
     sl::DLSSGOptions options {};
     options.mode = sl::DLSSGMode::eOn;

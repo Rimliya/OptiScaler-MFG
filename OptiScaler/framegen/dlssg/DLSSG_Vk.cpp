@@ -37,6 +37,11 @@ DLSSG_Vk::DLSSG_Vk() : IFGFeature_Vk(), DLSSG_Common(), IFGFeature()
 
     LOG_INFO("Streamline wants {} graphics and {} compute queues", _graphicsQueueCount, _computeQueueCount);
 
+    // World War Z writes OptiFG's exclusive input copies on the game's graphics
+    // family. Keep Streamline's queues there too, on separate queue indices.
+    _extraQueuesUseGameFamily =
+        static_cast<bool>(State::Instance().gameQuirks & GameQuirk::VulkanDlssgSingleQueueFamily);
+
     _extraQueues.resize(_graphicsQueueCount + _computeQueueCount);
 
     for (uint32_t i = 0; i < _extraQueues.size(); i++)
@@ -226,6 +231,13 @@ bool DLSSG_Vk::SetupStreamline(VkDevice device)
 
     if (!hasQueues(0, _graphicsQueueCount) || !hasQueues(_graphicsQueueCount, _computeQueueCount))
     {
+        if (_extraQueuesUseGameFamily)
+        {
+            LOG_ERROR("DLSSG needs {} graphics and {} compute queues in the game's Vulkan graphics family {}",
+                      _graphicsQueueCount, _computeQueueCount, _gameQueueFamily);
+            return false;
+        }
+
         LOG_ERROR(
             "DLSSG needs {} graphics and {} compute queues next to the game's, the GPU driver doesn't have enough "
             "free ones (RADV for example), DLSSG is disabled",
@@ -336,6 +348,7 @@ bool DLSSG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     _swapchain = *pSwapchain;
     _swapchainFormat = pCreateInfo->imageFormat;
     _swapchainExtent = pCreateInfo->imageExtent;
+    _window = VulkanHooks::SurfaceWindow(pCreateInfo->surface);
 
     return true;
 }
@@ -387,7 +400,7 @@ VkResult DLSSG_Vk::QueuePresent(VkQueue queue, const VkPresentInfoKHR* pPresentI
 
     auto result = _sl.queuePresent(queue, pPresentInfo);
 
-    if (marked)
+    if (marked && result >= VK_SUCCESS)
     {
         StreamlineProxy::PCLSetMarker()(sl::PCLMarker::ePresentEnd, *token);
         StreamlineProxy::ReflexSleep()(*token);
@@ -466,14 +479,14 @@ bool DLSSG_Vk::Dispatch()
     auto& state = State::Instance();
     const int appliedCount = _framesToInterpolate;
     const int targetCount = TargetCount();
-    const bool countChange = appliedCount > 0 && targetCount != appliedCount &&
+    const bool countChange = !XeFG_DynamicMFG::DLSSGSettings().enabled && appliedCount > 0 && targetCount != appliedCount &&
                              state.activeFgNvngx == FGNvngxReplacement::Custom && !Config::Instance()->FGFollowsGame();
 
     // Another fgChanged consumer can have restarted FG before EvaluateState saw the request
     if (_countRestart == CountRestart::Requested && !state.fgChanged)
         _countRestart = CountRestart::Done;
 
-    if (SetOptions(false))
+    if (SetOptions(false, _window))
     {
         _countRestart = CountRestart::None;
     }

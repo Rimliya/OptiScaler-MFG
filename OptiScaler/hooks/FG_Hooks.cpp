@@ -23,6 +23,7 @@
 #include <menu/menu_overlay_dx.h>
 #include <imgui/ImGuiNotify.hpp>
 #include <wrapped/wrapped_swapchain.h>
+#include <upscalers/IFeature_Dx11.h>
 
 #include <d3d12.h>
 #include <detours/detours.h>
@@ -1080,6 +1081,27 @@ HRESULT FGHooks::hkGetFullscreenState(IDXGISwapChain* This, BOOL* pFullscreen, I
     return result;
 }
 
+static void ResolveDlssgResizeSize(IDXGISwapChain* swapchain, UINT& width, UINT& height)
+{
+    const auto& state = State::Instance();
+    if ((width != 0 && height != 0) || state.activeFgOutput != FGOutput::DLSSG ||
+        state.currentFGSwapchain != swapchain)
+        return;
+
+    // DXGI resolves zero dimensions from the HWND, but Streamline also uses
+    // the resize arguments when it builds its proxy backbuffers.
+    DXGI_SWAP_CHAIN_DESC desc {};
+    RECT client {};
+    if (swapchain->GetDesc(&desc) != S_OK || !desc.Windowed || desc.OutputWindow == nullptr ||
+        !GetClientRect(desc.OutputWindow, &client) || client.right <= client.left || client.bottom <= client.top)
+        return;
+
+    if (width == 0)
+        width = static_cast<UINT>(client.right - client.left);
+    if (height == 0)
+        height = static_cast<UINT>(client.bottom - client.top);
+}
+
 HRESULT FGHooks::hkResizeBuffers(IDXGISwapChain* This, UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat,
                                  UINT SwapChainFlags)
 {
@@ -1135,6 +1157,8 @@ HRESULT FGHooks::hkResizeBuffers(IDXGISwapChain* This, UINT BufferCount, UINT Wi
         LOG_DEBUG("Keeping DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING for DLSSG");
         SwapChainFlags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     }
+
+    ResolveDlssgResizeSize(This, Width, Height);
 
     LOG_DEBUG("BufferCount: {}, Width: {}, Height: {}, NewFormat:{}, SwapChainFlags: {:X}", BufferCount, Width, Height,
               (UINT) NewFormat, SwapChainFlags);
@@ -1366,6 +1390,8 @@ HRESULT FGHooks::hkResizeBuffers1(IDXGISwapChain3* This, UINT BufferCount, UINT 
         LOG_DEBUG("Keeping DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING for DLSSG");
         SwapChainFlags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     }
+
+    ResolveDlssgResizeSize(This, Width, Height);
 
     LOG_DEBUG("BufferCount: {}, Width: {}, Height: {}, NewFormat:{}, SwapChainFlags: {:X}, Caller: {}", BufferCount,
               Width, Height, (UINT) Format, SwapChainFlags, Util::WhoIsTheCaller(_ReturnAddress()));
@@ -1654,22 +1680,31 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
         {
             std::optional<double> upscalerTimeOpt {};
 
-            if (state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 && state.currentD3D11Device != nullptr)
+            if (state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 &&
+                state.currentD3D11Device != nullptr)
             {
-                ID3D11DeviceContext* context = nullptr;
-                state.currentD3D11Device->GetImmediateContext(&context);
+                // The shared current feature can be a native D3D12 upscaler on an interop swapchain.
+                // Only a D3D11 feature (including its D3D12-backed wrapper) accepts this context.
+                if (auto dx11Feature = dynamic_cast<IFeature_Dx11*>(currentFeature))
+                {
+                    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+                    state.currentD3D11Device->GetImmediateContext(context.GetAddressOf());
 
-                if (upscalerTimeOpt = currentFeature->ReadUpscalerTime(context); upscalerTimeOpt.has_value())
-                    currentFeature->ReadDetailedGpuTimes(context, state.detailedGpuTimes);
-
-                context->Release();
+                    if (context)
+                    {
+                        upscalerTimeOpt = dx11Feature->ReadUpscalerTime(context.Get());
+                        if (upscalerTimeOpt.has_value())
+                            dx11Feature->ReadDetailedGpuTimes(context.Get(), state.detailedGpuTimes);
+                    }
+                }
             }
             else if (state.swapchainInteropApi == SwapchainInteropApi::None && currentCommandQueue != nullptr)
             {
-                if (upscalerTimeOpt = currentFeature->ReadUpscalerTime(currentCommandQueue);
-                    upscalerTimeOpt.has_value())
+                if (currentFeature->Api() == API::DX12 && !currentFeature->IsWithDx12())
                 {
-                    currentFeature->ReadDetailedGpuTimes(currentCommandQueue, state.detailedGpuTimes);
+                    upscalerTimeOpt = currentFeature->ReadUpscalerTime(currentCommandQueue);
+                    if (upscalerTimeOpt.has_value())
+                        currentFeature->ReadDetailedGpuTimes(currentCommandQueue, state.detailedGpuTimes);
                 }
 
                 if (auto fgGpuTime = fg->ReadGpuTime(currentCommandQueue))
@@ -1813,6 +1848,19 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
         }
     }
 
+    // OptiScaler's DLSSG with the XeLL output: what XeFG tells XeLL around the game's present
+    ID3D12CommandQueue* dlssgQueue = nullptr;
+    const bool dlssgActive = fgFeatureActive && state.activeFgOutput == FGOutput::DLSSG;
+    const uint32_t dlssgFrames = dlssgActive ? fg->GetInterpolatedFrameCount() : 0;
+
+    if (auto fgDx12 = state.currentFG; willPresent && fgDx12 != nullptr && state.activeFgOutput == FGOutput::DLSSG)
+    {
+        dlssgQueue = fgDx12->GetCommandQueue();
+
+        if (dlssgQueue != nullptr)
+            InputCommon::dlssg_game_present(dlssgQueue, dlssgActive, dlssgFrames, false);
+    }
+
     HRESULT result;
     const auto presentStart = Util::MillisecondsNow();
     if (pPresentParameters == nullptr)
@@ -1822,6 +1870,9 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
 
     if (gameQueue != nullptr)
         InputCommon::fg_game_present(gameQueue, true, frameMultiplier);
+
+    if (dlssgQueue != nullptr)
+        InputCommon::dlssg_game_present(dlssgQueue, dlssgActive, dlssgFrames, true);
 
     // How many frames XeFG sends to its presenter for the batch it marked in this present
     if (xefgContext != nullptr && XeFGProxy::GetLastPresentStatus() != nullptr)

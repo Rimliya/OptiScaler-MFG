@@ -2310,6 +2310,20 @@ void MenuCommon::FGOutputPresent() { fgOutputPresentRate.Present(Util::Milliseco
 
 void MenuCommon::FGOutputPresents(bool presents) { fgOutputPresentRate.SetEnabled(presents); }
 
+void MenuCommon::FGOutputFramesPresented(uint32_t frames)
+{
+    static double lastMs = 0.0;
+    const auto nowMs = Util::MillisecondsNow();
+
+    if (lastMs > 0.0 && nowMs - lastMs < 250.0)
+    {
+        for (uint32_t i = 1; i <= frames; i++)
+            fgOutputPresentRate.Present(lastMs + (nowMs - lastMs) * i / frames);
+    }
+
+    lastMs = nowMs;
+}
+
 struct VersionCheckStatus
 {
     bool completed = false;
@@ -4792,16 +4806,13 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         (streamlineVersion == feature_version { 0, 0, 0 } || streamlineVersion > feature_version { 2, 0, 1 });
     inputOptions[nvngxInputIndex].set_disabled(nukemsUnsupportedApi, "Unsupported API");
 
-    // XeFG output requirements
-    auto constexpr xefgOutputIndex = (uint32_t) FGOutput::XeFG;
-    outputOptions[xefgOutputIndex].set_disabled(state.swapchainApi == API::Vulkan, "Unsupported API");
-
     // Flip meter output requirements, the driver is only asked once its swapchain gets created
     auto constexpr flipMeterOutputIndex = (uint32_t) FGOutput::FlipMeter;
     outputOptions[flipMeterOutputIndex].set_disabled(state.swapchainApi == API::DX11, "Unsupported API");
     outputOptions[flipMeterOutputIndex].set_disabled(primaryGpu.vendorId != VendorId::AMD, "Unsupported hardware");
     outputOptions[flipMeterOutputIndex].set_disabled(!state.amdFlipMeterSupported.value_or(true),
                                                      "Flip metering isn't supported by the driver");
+
     // Unsupported FG input selected
     const auto currentInputIndex = (uint32_t) state.activeFgInput;
     if (config->FGInput != FGInput::NoFG && inputOptions.size() > currentInputIndex &&
@@ -6013,26 +6024,101 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             }
         }
 
+        const int dlssgMaxCount = dlssg->GetMaxInterpolationCount();
         // Restarting Vulkan FG for a count change could leave custom providers (XeFG) without frame generation
         const bool liveCountChange = state.currentVkFG != nullptr && dlssg == state.currentVkFG &&
                                      state.activeFgNvngx == FGNvngxReplacement::Custom && dlssg->IsActive() &&
                                      !dlssg->IsPaused() && !config->FGDLSSGForceDMFG.value_or_default();
 
-        RenderFGModeSlider(ctx, "Frame Gen##dlssg", dlssg->GetMaxInterpolationCount(),
-                           &config->FGDLSSGInterpolationCount, nullptr, liveCountChange);
+        // OptiScaler's Dynamic MFG picks from 2X up (no 1X), Streamline's own (Force Dynamic MFG) replaces it
+        const bool forceDMFG = config->FGDLSSGForceDMFG.value_or_default();
+        const bool dynamicMFG = dlssgMaxCount > 1 && !forceDMFG && config->FGDLSSGDynamicMFG.value_or_default();
 
-        if (dlssg->GetMaxInterpolationCount() > 1)
+        // Dynamic MFG: the Frame Gen setting is the most, the multiplier follows the game's frame rate
+        if (dynamicMFG)
+            RenderFGModeSlider(ctx, "Max Frame Gen###dlssgMode", dlssgMaxCount, &config->FGDLSSGInterpolationCount,
+                               "The highest multiplier Dynamic MFG may use", liveCountChange);
+        else
+            RenderFGModeSlider(ctx, "Frame Gen###dlssgMode", dlssgMaxCount, &config->FGDLSSGInterpolationCount, nullptr, liveCountChange);
+
+        if (dlssgMaxCount > 1)
+        {
+            ImGui::SameLine(0.0f, 16.0f);
+            ImGui::BeginDisabled(forceDMFG);
+
+            if (bool dynamic = dynamicMFG; ImGui::Checkbox("Dynamic MFG##dlssg", &dynamic))
+                config->FGDLSSGDynamicMFG = dynamic;
+
+            ImGui::EndDisabled();
+
+            ShowTooltip("Changes the multiplier on the fly to hit the target FPS,\n"
+                        "from 2X up to the Frame Gen setting.");
+        }
+
+        if (dynamicMFG)
+        {
+            // Applied on release, dragging doesn't restart Dynamic MFG every frame.
+            // The slider's lowest step (9) is Auto, the lowest target is 10.
+            constexpr float autoStep = 9.0f;
+            static float dlssgFpsTarget = std::max(config->FGDLSSGFramerateTargetDMFG.value_or_default(), autoStep);
+            const float fpsSliderMax = (float) std::max(200, refreshRate);
+
+            ImGui::SetNextItemWidth(150.0f * menuResScale);
+            ImGui::SliderFloat("Target FPS##dlssg", &dlssgFpsTarget, autoStep, fpsSliderMax,
+                               dlssgFpsTarget < autoStep + 0.5f ? "Auto" : "%.0f", ImGuiSliderFlags_AlwaysClamp);
+
+            if (ImGui::IsItemDeactivatedAfterEdit())
+            {
+                if (dlssgFpsTarget < autoStep + 0.5f)
+                    config->FGDLSSGFramerateTargetDMFG.reset();
+                else
+                    config->FGDLSSGFramerateTargetDMFG = dlssgFpsTarget;
+            }
+
+            ShowTooltip("Presented FPS to aim for, never above the FPS limit.\n"
+                        "Auto: the FPS limit, or just under the refresh rate.");
+
+            const bool targetAsCap = config->FGDLSSGTargetAsCapDMFG.value_or_default();
+
+            ImGui::SameLine(0.0f, 16.0f);
+
+            if (bool cap = targetAsCap; ImGui::Checkbox("Use as FPS limit##dlssg", &cap))
+                config->FGDLSSGTargetAsCapDMFG = cap;
+
+            ShowTooltip("Also limits FPS to the target and uses the lowest\n"
+                        "multiplier that reaches it.");
+
+            // The cap holds the target with its own count logic
+            ImGui::BeginDisabled(targetAsCap);
+
+            const char* roundings[] = { "At most target", "Around target", "At least target" };
+            int rounding = std::clamp(config->FGDLSSGRoundingDMFG.value_or_default(), 0, 2);
+
+            ImGui::SetNextItemWidth(150.0f * menuResScale);
+            if (ImGui::Combo("##dlssgRounding", &rounding, roundings, IM_ARRAYSIZE(roundings)))
+                config->FGDLSSGRoundingDMFG = rounding;
+
+            ShowTooltip("Where FPS may land, as multipliers only come in steps:\n"
+                        "at most, around or at least the target FPS.");
+
+            ImGui::EndDisabled();
+        }
+
+        if (dlssgMaxCount > 1)
         {
             if (dlssg->GetDMFGSupport())
             {
-                ImGui::SameLine(0.0f, 16.0f);
+                // Streamline's own Dynamic mode: OptiScaler's steps aside while it is on, and it stays off while
+                // OptiScaler's is ticked
+                ImGui::BeginDisabled(config->FGDLSSGDynamicMFG.value_or_default() && !forceDMFG);
 
-                if (bool dynamicMFG = config->FGDLSSGForceDMFG.value_or_default();
-                    ImGui::Checkbox("Force Dynamic MFG", &dynamicMFG))
+                if (bool force = forceDMFG; ImGui::Checkbox("Force Dynamic MFG", &force))
                 {
-                    config->FGDLSSGForceDMFG = dynamicMFG;
+                    config->FGDLSSGForceDMFG = force;
                     state.fgChanged = true;
                 }
+
+                ImGui::EndDisabled();
 
                 ImGui::BeginDisabled(!config->FGDLSSGForceDMFG.value_or_default());
                 static float fpsTarget = config->FGDLSSGFramerateTargetDMFG.value_or_default();

@@ -765,6 +765,9 @@ class Config
     CustomOptional<bool> FGDLSSGOverrideForceDMFG { false };   // Overrides game's DLSSG mode to Dynamic
     CustomOptional<bool> FGDLSSGForceDMFG { false };           // Overrides Opti's DLSSG mode to Dynamic
     CustomOptional<float> FGDLSSGFramerateTargetDMFG { 0.0f }; // 0.0 means auto-detects the display refresh rate
+    CustomOptional<bool> FGDLSSGDynamicMFG { false }; // OptiScaler's Dynamic MFG, up to FGDLSSGInterpolationCount
+    CustomOptional<int> FGDLSSGRoundingDMFG { 1 };    // 0 at most, 1 around, 2 at least the target
+    CustomOptional<bool> FGDLSSGTargetAsCapDMFG { false }; // The Dynamic MFG target is also the FPS limit
 
     // Flip Meter
     CustomOptional<int> FGFlipMeterInterpolationCount { 1 };
@@ -787,6 +790,7 @@ class Config
     // fakenvapi
     CustomOptional<bool, SoftDefault> UseFakenvapi { true };
     CustomOptional<bool> ForceXeLL { false };
+    CustomOptional<bool> XeLLVsyncPacing { false }; // XeLL's own fixed refresh V-Sync pacing on non-Intel GPUs
     CustomOptional<bool> FN_ForceLatencyFlex { false };
     CustomOptional<LFXMode> FN_LatencyFlexMode { LFXMode::Conservative };
     CustomOptional<ForceReflex> FN_ForceReflex { ForceReflex::InGame };
