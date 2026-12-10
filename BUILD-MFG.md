@@ -1,10 +1,10 @@
 # 1209 MFG 构建与后续合并
 
-[最终签名安装包、独立 DLL 和 SHA-256](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261209-mfg.1) 在本仓库的私有 Release 中。标签指向实际编译宿主的源码 76c7595e82c092f2dd2c31d56f01c68b6cc7b9b6。main 在此基础上维护构建工具和本文。上游 1209 为 a00b72297c5c1df75d89912bc8c6ce144288dc6d，定制来源为 dashdogy/OptiScaler 的 7f382da9c5f59b85539f1556afc1b88c3fe07330。
+[最终签名安装包、独立 DLL 和 SHA-256](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261209-mfg.1) 可从本仓库的公开 Release 下载。标签指向实际编译宿主的源码 76c7595e82c092f2dd2c31d56f01c68b6cc7b9b6。main 在此基础上维护构建工具和本文。上游 1209 为 a00b72297c5c1df75d89912bc8c6ce144288dc6d，定制来源为 dashdogy/OptiScaler 的 7f382da9c5f59b85539f1556afc1b88c3fe07330。
 
 ## 从空目录恢复
 
-需要有本仓库读取权限、Git for Windows、PowerShell、curl.exe、tar.exe 和 Visual Studio 2026 C++ x64 Build Tools（v145）。脚本自动查找本机 MSVC，下载并校验微软 Windows SDK NuGet 包。子模块取父仓库记录的固定提交。构建目录宜采用短路径。
+本仓库可匿名克隆。构建需要 Git for Windows、PowerShell、curl.exe、tar.exe 和 Visual Studio 2026 C++ x64 Build Tools（v145）。脚本自动查找本机 MSVC，下载并校验微软 Windows SDK NuGet 包。子模块取父仓库记录的固定提交。构建目录宜采用短路径。
 
 ~~~powershell
 git clone --recurse-submodules --shallow-submodules https://github.com/Rimliya/OptiScaler-MFG.git
@@ -25,7 +25,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ../build-1209.ps1 -SourceDir
 
 ## 合入后续改动
 
-origin 指向本私有仓库。第一次更新前添加官方和定制仓库，后续可分别跟踪其变化。
+按上述命令克隆后，`origin` 指向 `Rimliya/OptiScaler-MFG`。第一次更新前添加官方和定制仓库，后续可分别跟踪其变化。
 
 ~~~powershell
 git switch main
