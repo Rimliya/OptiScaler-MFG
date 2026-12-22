@@ -1,10 +1,11 @@
 # Run in a new PowerShell process. The original solution and pinned git submodules provide all project sources.
 [CmdletBinding()]
 param(
-    [string]$SourceDir = (Split-Path -Parent $PSScriptRoot),
+    [string]$SourceDir,
     [string]$BuildToolsCache = (Join-Path ([IO.Path]::GetTempPath()) 'OptiScaler-MFG-SDK')
 )
 $ErrorActionPreference = 'Stop'
+if (!$SourceDir) { $SourceDir = Split-Path -Parent $PSScriptRoot }
 $src = (Resolve-Path -LiteralPath $SourceDir).Path
 $solution = Join-Path $src 'OptiScaler.sln'
 if (!(Test-Path -LiteralPath $solution)) { throw "Missing $solution" }
