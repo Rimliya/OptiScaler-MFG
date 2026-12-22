@@ -1,40 +1,48 @@
-# 1209 MFG 构建与后续合并
+# Windows x64 MFG 构建与维护
 
-[最终签名安装包、独立 DLL 和 SHA-256](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261209-mfg.1) 可从本仓库的公开 Release 下载。标签指向实际编译宿主的源码 76c7595e82c092f2dd2c31d56f01c68b6cc7b9b6。main 在此基础上维护构建工具和本文。上游 1209 为 a00b72297c5c1df75d89912bc8c6ce144288dc6d，定制来源为 dashdogy/OptiScaler 的 7f382da9c5f59b85539f1556afc1b88c3fe07330。
+[20261221 + MFG-Unlocker 1.8.0 发行包](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261221-mfg.1) · [移植与验证报告](docs/reports/OptiScaler-20261221-MFG-port-and-validation.md) · [1209 记录](docs/reports/OptiScaler-20261209-MFG-port-and-validation.md)
 
-## 从空目录恢复
+发行标签 `nightly-20261221-mfg.1` 固定在编译宿主时的提交 [0cf4b794](https://github.com/Rimliya/OptiScaler-MFG/commit/0cf4b794fac6d521fe1c08935bc3498408576b08)。此后的发布文档在 `main` 维护。标签中的旧版说明早于本次发版，请以本页为准。
 
-本仓库可匿名克隆。构建需要 Git for Windows、PowerShell、curl.exe、tar.exe 和 Visual Studio 2026 C++ x64 Build Tools（v145）。脚本自动查找本机 MSVC，下载并校验微软 Windows SDK NuGet 包。子模块取父仓库记录的固定提交。构建目录宜采用短路径。
+## 从空目录构建
+
+需要 Git for Windows、Windows PowerShell、curl.exe、tar.exe 和 Visual Studio 2026 C++ x64 Build Tools（v145）。推荐使用较短的工作路径。脚本查找本机 MSVC 并下载、校验 Microsoft Windows SDK 的 NuGet 包。首次拉取子模块和准备 SDK 时需要联网。
 
 ~~~powershell
 git clone --recurse-submodules --shallow-submodules https://github.com/Rimliya/OptiScaler-MFG.git
 cd OptiScaler-MFG
-powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/build-mfg-release.ps1
-~~~
-
-产物为 x64/Release/OptiScaler.dll。要编译**当时的精确提交**，先从 main 复制脚本到仓库外，再切换标签并传入源码路径。
-
-~~~powershell
-Copy-Item ./tools/build-mfg-release.ps1 ../build-1209.ps1
-git switch --detach nightly-20261209-mfg.1
+git switch --detach nightly-20261221-mfg.1
 git submodule update --init --recursive --depth 1
-powershell -NoProfile -ExecutionPolicy Bypass -File ../build-1209.ps1 -SourceDir .
+git submodule status --recursive
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build-mfg-release.ps1
 ~~~
 
-编译会嵌入本机生成时间；自行构建的 DLL 需要独立签名。需要原始签名、XeFG 1.3.4.95、XeLL 1.3.2.10、MFG-Unlocker 1.7.3 和 Streamline 2.14.16 时可直接下载 Release 完整包。包内 DLL 与独立附件相同。签名身份为 For_ZZZ_signature，带 DigiCert 时间戳；Windows 默认根证书信任取决于本机策略。
+核对 `git rev-parse HEAD` 为 `0cf4b794fac6d521fe1c08935bc3498408576b08`，九个子模块的状态前缀都应为空格。若只需要编译维护分支，保留 `main` 即可。GitHub 的自动源码压缩包没有展开子模块，请使用 Git 克隆。
 
-## 合入后续改动
+脚本通过原解决方案构建 `x64\Release\OptiScaler.dll`，跳过项目的分发复制步骤。编译时间和提交会写入版本资源，自行编译的宿主不带发行签名，文件哈希会不同。脚本不编译外部 MFG 插件。若需构建更早的 1209 标签，先在 `main` 将脚本复制到仓库外，切换旧标签并更新子模块，再给脚本传入 `-SourceDir .`。
 
-按上述命令克隆后，`origin` 指向 `Rimliya/OptiScaler-MFG`。第一次更新前添加官方和定制仓库，后续可分别跟踪其变化。
+## 与发行包配套
+
+- 宿主基于 [OptiScaler Nightly 20261221](https://github.com/optiscaler/OptiScaler-nightly/releases/tag/nightly-20261221)，合入 [dashdogy 的 1.8.0 宿主](https://github.com/dashdogy/OptiScaler/releases/tag/mfgunlocker-v1.8.0)，保留本仓库的动态倍率、目标限帧和兼容性修复。
+- [MFG-Unlocker v1.8.0](https://github.com/dashdogy/MFG-Unlocker/releases/tag/v1.8.0) 的插件放在 `OptiScaler\plugins\MFGUnlocker.asi`。使用本仓库的完整包可直接取得匹配的插件、预设、Streamline、XeSS 运行库与许可文件。已有安装替换宿主时保留原代理名，并同步更新插件。
+- 预设使用 `Upscaler → DLSSG → MFGUnlocker`。Scene Feed 默认关闭。需要时在 **Frame Gen → FG Input** 选 **Plugin (MFGUnlocker)**，保存并重启。DLSSG 的 **Dynamic MFG** 默认开启，**Use as FPS limit** 默认关闭。
+- Release 的 `.sha256.txt` 列出安装包、独立 DLL、独立 ASI 和 XESS 运行库包。可用 `Get-FileHash -Algorithm SHA256` 核对。宿主和插件使用同一张自签证书，带 DigiCert 时间戳。公开证书只供比对，安装过程不会导入证书。
+
+## 合入后续更新
+
+从维护分支新建工作分支。首次在克隆中配置两个上游，后续可跳过添加远程的两条命令。
 
 ~~~powershell
 git switch main
+git pull --ff-only origin main
+git switch -c update/next-nightly
 git remote add upstream https://github.com/optiscaler/OptiScaler.git
 git remote add dashdogy https://github.com/dashdogy/OptiScaler.git
-git fetch upstream master
-git fetch dashdogy mfgunlocker-v1.7.2
-git merge-base HEAD upstream/master
+git fetch --no-tags upstream master
+git ls-remote --tags dashdogy "refs/tags/mfgunlocker-*"
 git log --oneline HEAD..upstream/master
 ~~~
 
-在新分支上合入已核实的目标上游提交；更新子模块后重新编译。比较定制分支时，以其已发布的版本标签为准。1209 已吸收部分旧修复，注意 Streamline API 选择、手动与动态倍率的回退、交换链最终 Release、XeLL 帧标记与插件 ABI。发布资产的校验文件同时列出安装 ZIP 和签名 DLL 的 SHA-256。
+先从官方 Nightly 的发布记录和资产文件名核对目标提交，再核对定制宿主标签及插件版本。两者的发布时间和版本号可能不同。分别检查目标提交与当前分支的共同祖先、净差异和已被官方吸收的改动。1221 保留两条上游历史，可直接使用 `git merge-base` 和 `git diff` 比对。
+
+合并后同步固定子模块并重新编译。复核插件 ABI、Streamline 模块归属、NVNGX 导出序号、交换链释放、动态倍率及目标限帧。分别验证默认 Upscaler 输入与可选 Plugin 输入，检查高负载时的成功呈现次数和 GPU 等待超时。发布标签应固定到实际编译的源码，文档可在后续提交中补齐。
