@@ -876,5 +876,4 @@ EnumerateLoadedModules = _EnumerateLoadedModules
 EnumDirTreeW = _EnumDirTreeW
 EnumDirTree = _EnumDirTree
 DbgHelpCreateUserDumpW = _DbgHelpCreateUserDumpW
-NVSDK_NGX_VULKAN_RequiredExtensions = OptiScalerVulkanRequiredExtensions @1067
 

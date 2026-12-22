@@ -417,16 +417,16 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_GetParameters(NVSDK_NGX_Paramete
     return NVSDK_NGX_Result_Success;
 }
 
-// Source.def gives this legacy alias its own ordinal, preserving the existing exports.
-extern "C" NVSDK_NGX_Result NVSDK_CONV OptiScalerVulkanRequiredExtensions(
+// Nightly already exports this legacy query. Keep its normal NGX export order.
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_CONV NVSDK_NGX_VULKAN_RequiredExtensions(
     unsigned int* instanceCount, const char*** instances, unsigned int* deviceCount, const char*** devices)
 {
     const auto native = NVNGXProxy::LegacyRequirements();
     const bool useExtensions = !native && Config::Instance()->VulkanExtensionSpoofing.value_or_default();
-    return LegacyVulkan::Requirements(native, &OptiScalerVulkanRequiredExtensions, useExtensions,
+    return LegacyVulkan::Requirements(native, &NVSDK_NGX_VULKAN_RequiredExtensions, useExtensions,
                                       instanceCount, instances, deviceCount, devices);
 }
-static_assert(std::is_same_v<decltype(&OptiScalerVulkanRequiredExtensions), PFN_VULKAN_RequiredExtensions>);
+static_assert(std::is_same_v<decltype(&NVSDK_NGX_VULKAN_RequiredExtensions), PFN_VULKAN_RequiredExtensions>);
 
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(
     const NVSDK_NGX_FeatureDiscoveryInfo* FeatureDiscoveryInfo, uint32_t* OutExtensionCount,
