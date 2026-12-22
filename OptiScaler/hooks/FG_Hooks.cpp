@@ -11,6 +11,7 @@
 
 #include <inputs/FG/FSR3_Dx12_FG.h>
 #include <inputs/FG/FfxApi_Dx12_FG.h>
+#include <inputs/FG/Plugin_Inputs.h>
 
 #include <hudfix/Hudfix_Dx12.h>
 #include <resource_tracking/ResTrack_Dx12.h>
@@ -20,6 +21,8 @@
 #include <misc/IdentifyGpu.h>
 #include <hooks/Reflex_Hooks.h>
 #include <low_latency/input/input_common.h>
+#include <low_latency/low_latency_tech/ll_latencyflex2.h>
+#include <framegen/overlap/FGOverlapPacer.h>
 #include <menu/menu_overlay_dx.h>
 #include <imgui/ImGuiNotify.hpp>
 #include <wrapped/wrapped_swapchain.h>
@@ -123,6 +126,10 @@ static void SetFGQueues(ID3D12CommandQueue* cq, ID3D12CommandQueue* presentQueue
              (int) State::Instance().activeFgOutput, (size_t) cq, (size_t) presentQueue,
              (size_t) State::Instance().currentCommandQueue);
 
+    // Its work doesn't belong to a game frame
+    if (presentQueue != cq)
+        LatencyFlex2::notify_out_of_band(presentQueue);
+
     std::scoped_lock lock(resizeFenceMutex);
 
     SAFE_RELEASE(currentCommandQueue);
@@ -210,6 +217,23 @@ struct ResizeScope
     }
 };
 
+// Tells the plugin FG input before a resize and after it, declared before ResizeScope so the second call comes once
+// the FG mutex is released
+struct PluginResizeScope
+{
+    UINT width;
+    UINT height;
+    DXGI_FORMAT format;
+    HRESULT result = E_FAIL;
+
+    PluginResizeScope(UINT width, UINT height, DXGI_FORMAT format) : width(width), height(height), format(format)
+    {
+        PluginInputs::Resize(width, height, format, false, S_OK);
+    }
+
+    ~PluginResizeScope() { PluginInputs::Resize(width, height, format, true, result); }
+};
+
 static bool CheckForFGStatus()
 {
     // Need to check overlay menu parameter, goes to places it shouldn't go
@@ -256,7 +280,8 @@ static bool CheckForFGStatus()
     }
 
     // The flip meter output only presents, its frames come from a Nvngx replacement
-    else if (State::Instance().activeFgOutput == FGOutput::FlipMeter && !Nvngx_FG::isDx12Available())
+    else if (State::Instance().activeFgOutput == FGOutput::FlipMeter &&
+             (!Nvngx_FG::isDx12Available() || Nvngx_FG::ActiveType() == FGNvngxReplacement::None))
     {
         ImGui::InsertNotification(
             { ImGuiToastType::Error, 20000, "Can't init Flip Meter Output\nNo usable FG Nvngx Replacement selected" });
@@ -269,6 +294,14 @@ static bool CheckForFGStatus()
     if (State::Instance().activeFgOutput == FGOutput::NoFG)
     {
         LOG_WARN("FGOutput doesn't have any FG active");
+        return false;
+    }
+
+    // A plugin FG input that can't serve this game gets no FG swapchain
+    if (State::Instance().activeFgInput == FGInput::Plugin &&
+        !PluginInputs::Available(PluginInputs::CreatingDx11() ? OptiFgApi_Dx11 : OptiFgApi_Dx12))
+    {
+        LOG_WARN("Plugin FG input not available: {}", PluginInputs::Why());
         return false;
     }
 
@@ -315,6 +348,16 @@ void FGHooks::ReleaseUnusableFGSwapchain(HWND hwnd, IUnknown* pDevice)
 
     // Other hooks can still hold its references
     DiscardKeptFGSwapchain(swapchain);
+}
+
+void FGHooks::ReleaseKeptFGSwapchain()
+{
+    if (auto swapchain = State::Instance().currentFGSwapchain;
+        swapchain != nullptr && _releasedFGSwapchain == swapchain)
+    {
+        LOG_INFO("Releasing kept FG swapchain {:X}, the game switches to Vulkan", (size_t) swapchain);
+        DiscardKeptFGSwapchain(swapchain);
+    }
 }
 
 void FGHooks::DiscardKeptFGSwapchain(IUnknown* swapchain)
@@ -1236,6 +1279,8 @@ HRESULT FGHooks::hkResizeBuffers(IDXGISwapChain* This, UINT BufferCount, UINT Wi
 
     State::Instance().SCLastFlags = SwapChainFlags;
 
+    // The plugin FG input lets go of the buffers first, and hears of the result once the FG mutex is released
+    PluginResizeScope pluginResize(Width, Height, NewFormat);
     ResizeScope lg(fgDx12, 6677);
 
     if (fg != nullptr && fg->IsActive())
@@ -1247,42 +1292,13 @@ HRESULT FGHooks::hkResizeBuffers(IDXGISwapChain* This, UINT BufferCount, UINT Wi
 
     _skipResize1 = true;
 
-    // Release swapchain backbuffers to prevent errors when resizing
-    //    if (State::Instance().activeFgOutput == FGOutput::XeFG)
-    //    {
-    //        for (UINT i = 0; i < 8; i++)
-    //        {
-    //            ID3D12Resource* backBuffer = nullptr;
-    //            auto bbResult = This->GetBuffer(i, IID_PPV_ARGS(&backBuffer));
-    //
-    //            if (bbResult == S_OK)
-    //            {
-    //                LOG_DEBUG("Backbuffer {}: {:X}", i, (size_t) backBuffer);
-    //                auto refCount = backBuffer->Release();
-    //                while (refCount > XEFG_RESOURCE_REF_LIMIT)
-    //                {
-    //                    LOG_DEBUG("Releasing backbuffer {}: RefCount {}", i, refCount);
-    //                    refCount = backBuffer->Release();
-    //                }
-    //
-    // #if (XEFG_RESOURCE_REF_LIMIT == 0)
-    //                oldBackBuffers.push_back(backBuffer);
-    // #endif
-    //            }
-    //            else
-    //            {
-    //                LOG_DEBUG("GetBuffer failed for index {}: {:X}", i, (UINT) bbResult);
-    //                break;
-    //            }
-    //        }
-    //    }
-
     HRESULT result;
     {
         ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
         result = o_FGSCResizeBuffers(This, BufferCount, Width, Height, NewFormat, SwapChainFlags);
     }
 
+    pluginResize.result = result;
     _skipResize1 = false;
 
     LOG_DEBUG("Result: {:X}, Caller: {}", (UINT) result, Util::WhoIsTheCaller(_ReturnAddress()));
@@ -1471,6 +1487,8 @@ HRESULT FGHooks::hkResizeBuffers1(IDXGISwapChain3* This, UINT BufferCount, UINT 
     if (auto flipMeter = dynamic_cast<FlipMeterFG_Dx12*>(fgDx12); flipMeter != nullptr)
         flipMeter->FlushPresenter();
 
+    // The plugin FG input lets go of the buffers first, and hears of the result once the FG mutex is released
+    PluginResizeScope pluginResize(Width, Height, Format);
     ResizeScope lg(fgDx12, 6678);
 
     if (fg != nullptr && fg->IsActive())
@@ -1483,36 +1501,6 @@ HRESULT FGHooks::hkResizeBuffers1(IDXGISwapChain3* This, UINT BufferCount, UINT 
     // Release menu render targets
     if (Config::Instance()->OverlayMenu.value_or_default())
         MenuOverlayDx::CleanupRenderTarget(false, NULL);
-
-    // Release swapchain backbuffers to prevent errors when resizing
-    //    if (State::Instance().activeFgOutput == FGOutput::XeFG)
-    //    {
-    //        for (UINT i = 0; i < 8; i++)
-    //        {
-    //            ID3D12Resource* backBuffer = nullptr;
-    //            auto bbResult = This->GetBuffer(i, IID_PPV_ARGS(&backBuffer));
-    //
-    //            if (bbResult == S_OK)
-    //            {
-    //                LOG_DEBUG("Backbuffer {}: {:X}", i, (size_t) backBuffer);
-    //                auto refCount = backBuffer->Release();
-    //                while (refCount > XEFG_RESOURCE_REF_LIMIT)
-    //                {
-    //                    LOG_DEBUG("Releasing backbuffer {}: RefCount {}", i, refCount);
-    //                    refCount = backBuffer->Release();
-    //                }
-    //
-    // #if (XEFG_RESOURCE_REF_LIMIT == 0)
-    //                oldBackBuffers.push_back(backBuffer);
-    // #endif
-    //            }
-    //            else
-    //            {
-    //                LOG_DEBUG("GetBuffer failed for index {}: {:X}", i, (UINT) bbResult);
-    //                break;
-    //            }
-    //        }
-    //    }
 
     HRESULT result;
     {
@@ -1534,6 +1522,7 @@ HRESULT FGHooks::hkResizeBuffers1(IDXGISwapChain3* This, UINT BufferCount, UINT 
         _skipResize = false;
     }
 
+    pluginResize.result = result;
     LOG_DEBUG("Result: {:X}, Caller: {}", (UINT) result, Util::WhoIsTheCaller(_ReturnAddress()));
 
     if (result == S_OK)
@@ -1551,6 +1540,47 @@ HRESULT FGHooks::hkResizeBuffers1(IDXGISwapChain3* This, UINT BufferCount, UINT 
         _borderlessPending = true;
 
     return result;
+}
+
+void FGHooks::ApplyForcedVsync(IDXGISwapChain* pSwapChain, UINT& SyncInterval, UINT& Flags)
+{
+    auto config = Config::Instance();
+    auto& state = State::Instance();
+
+    if (!config->ForceVsync.has_value() || (state.dxgiOnVulkan && config->VsyncThroughVulkan.value_or_default()))
+        return;
+
+    LOG_DEBUG("ForceVsync: {}, VsyncInterval: {}, SCAllowTearing: {}, realExclusiveFullscreen: {}",
+              config->ForceVsync.value(), config->VsyncInterval.value_or_default(), state.SCAllowTearing,
+              state.realExclusiveFullscreen);
+
+    if (!config->ForceVsync.value())
+    {
+        SyncInterval = 0;
+
+        // This swapchain's flags and live windowed state, the global ones can be stale or the game's
+        DXGI_SWAP_CHAIN_DESC scDesc {};
+        const bool allowTearing = pSwapChain->GetDesc(&scDesc) == S_OK &&
+                                  (scDesc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0 && scDesc.Windowed;
+
+        if (allowTearing)
+        {
+            LOG_DEBUG("Adding DXGI_PRESENT_ALLOW_TEARING");
+            Flags |= DXGI_PRESENT_ALLOW_TEARING;
+        }
+    }
+    else
+    {
+        SyncInterval = config->VsyncInterval.value_or_default();
+
+        if (SyncInterval < 1)
+            SyncInterval = 1;
+
+        LOG_DEBUG("Removing DXGI_PRESENT_ALLOW_TEARING");
+        Flags &= ~DXGI_PRESENT_ALLOW_TEARING;
+    }
+
+    LOG_DEBUG("Final SyncInterval: {}", SyncInterval);
 }
 
 HRESULT FGHooks::hkFGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
@@ -1670,6 +1700,9 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
 
         IUnknown* device = state.currentD3D12Device ? state.currentD3D12Device : (IUnknown*) state.currentD3D11Device;
         InputCommon::mark_present_start(device);
+
+        // The plugin FG input tags this present's frame, before the FG output dispatches it below
+        PluginInputs::Frame(This);
     }
 
     IFGFeature* fg = state.currentFG;
@@ -1680,8 +1713,7 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
         {
             std::optional<double> upscalerTimeOpt {};
 
-            if (state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 &&
-                state.currentD3D11Device != nullptr)
+            if (state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 && state.currentD3D11Device != nullptr)
             {
                 // The shared current feature can be a native D3D12 upscaler on an interop swapchain.
                 // Only a D3D11 feature (including its D3D12-backed wrapper) accepts this context.
@@ -1696,6 +1728,12 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
                         if (upscalerTimeOpt.has_value())
                             dx11Feature->ReadDetailedGpuTimes(context.Get(), state.detailedGpuTimes);
                     }
+                }
+                else if (auto pluginQueue = PluginInputs::Queue(); pluginQueue != nullptr &&
+                         currentFeature->Api() == API::DX12 && !currentFeature->IsWithDx12())
+                {
+                    if (upscalerTimeOpt = currentFeature->ReadUpscalerTime(pluginQueue); upscalerTimeOpt.has_value())
+                        currentFeature->ReadDetailedGpuTimes(pluginQueue, state.detailedGpuTimes);
                 }
             }
             else if (state.swapchainInteropApi == SwapchainInteropApi::None && currentCommandQueue != nullptr)
@@ -1760,6 +1798,7 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
                 if (tokenResult == sl::Result::eOk)
                 {
                     ScopedOptiScalerReflex optiScalerCall {};
+                    StreamlineProxy::PCLSetMarker()(sl::PCLMarker::eRenderSubmitEnd, *localToken);
                     StreamlineProxy::PCLSetMarker()(sl::PCLMarker::ePresentStart, *localToken);
                 }
             }
@@ -1793,40 +1832,8 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
         Hudfix_Dx12::PresentStart();
     }
 
-    if (willPresent && config->ForceVsync.has_value())
-    {
-        LOG_DEBUG("ForceVsync: {}, VsyncInterval: {}, SCAllowTearing: {}, realExclusiveFullscreen: {}",
-                  config->ForceVsync.value(), config->VsyncInterval.value_or_default(), state.SCAllowTearing,
-                  state.realExclusiveFullscreen);
-
-        if (!config->ForceVsync.value())
-        {
-            SyncInterval = 0;
-
-            // This swapchain's flags and live windowed state, the global ones can be stale or the game's
-            DXGI_SWAP_CHAIN_DESC scDesc {};
-            const bool allowTearing = This->GetDesc(&scDesc) == S_OK &&
-                                      (scDesc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0 && scDesc.Windowed;
-
-            if (allowTearing)
-            {
-                LOG_DEBUG("Adding DXGI_PRESENT_ALLOW_TEARING");
-                Flags |= DXGI_PRESENT_ALLOW_TEARING;
-            }
-        }
-        else
-        {
-            SyncInterval = config->VsyncInterval.value_or_default();
-
-            if (SyncInterval < 1)
-                SyncInterval = 1;
-
-            LOG_DEBUG("Removing DXGI_PRESENT_ALLOW_TEARING");
-            Flags &= ~DXGI_PRESENT_ALLOW_TEARING;
-        }
-
-        LOG_DEBUG("Final SyncInterval: {}", SyncInterval);
-    }
+    if (willPresent)
+        ApplyForcedVsync(This, SyncInterval, Flags);
 
     // FSR-FG and XeFG with the Reflex output: the game's present as DLSSG reports it
     ID3D12CommandQueue* gameQueue = nullptr;
@@ -1874,6 +1881,9 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
     if (dlssgQueue != nullptr)
         InputCommon::dlssg_game_present(dlssgQueue, dlssgActive, dlssgFrames, true);
 
+    if (willPresent)
+        PluginInputs::Presented(result);
+
     // How many frames XeFG sends to its presenter for the batch it marked in this present
     if (xefgContext != nullptr && XeFGProxy::GetLastPresentStatus() != nullptr)
     {
@@ -1896,19 +1906,42 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
             Util::GetDeviceRemovedReason(state.currentD3D12Device);
     }
 
-    if (tokenResult == sl::Result::eOk && localToken != nullptr && fgFeatureActive &&
+    const bool marksOwnFrame =
+        tokenResult == sl::Result::eOk && localToken != nullptr && fgFeatureActive &&
         (!ReflexHooks::gameIsSendingMarkers() || !config->FGDLSSGUseGamesReflexMarkers.value_or_default()) &&
-        willPresent && state.activeFgOutput == FGOutput::DLSSG)
-    {
-        if (StreamlineProxy::PCLSetMarker() != nullptr)
-        {
-            ScopedOptiScalerReflex optiScalerCall {};
-            StreamlineProxy::PCLSetMarker()(sl::PCLMarker::ePresentEnd, *localToken);
-        }
+        willPresent && state.activeFgOutput == FGOutput::DLSSG;
 
+    if (marksOwnFrame && StreamlineProxy::PCLSetMarker() != nullptr)
+    {
+        ScopedOptiScalerReflex optiScalerCall {};
+        StreamlineProxy::PCLSetMarker()(sl::PCLMarker::ePresentEnd, *localToken);
+    }
+
+    // FG Output DLSSG: the FG overlap's pacing. Here Streamline's present (the call above) ran on this thread and
+    // queued the frame's wait for the FG set on the game's queue, the wait the overlap moves to its release; the
+    // generated frames go out from Streamline's present thread. Before OptiScaler's Reflex sleep and FPS limiter below
+    // and the game's own sleep and input sampling for the next frame, so it can't add a frame of latency. FG->Mutex
+    // may be held, as it is for that sleep: the GPU's progress doesn't need it and the wait is bounded. Also with FG
+    // paused, the pacing lets go of the queue after a few presents without an early release.
+    if (auto fgDx12 = state.currentFG; willPresent && state.activeFgOutput == FGOutput::DLSSG && fgDx12 != nullptr)
+        FGOverlapPacer::OnPresent(fgDx12->GetCommandQueue());
+
+    if (marksOwnFrame)
+    {
         LOG_DEBUG("Calling ReflexSleep");
         ScopedOptiScalerReflex optiScalerCall {};
         StreamlineProxy::ReflexSleep()(*localToken);
+
+        const uint32_t nextFrameId = (uint32_t) *localToken + 1;
+        sl::FrameToken* nextToken = nullptr;
+
+        if (StreamlineProxy::PCLSetMarker() != nullptr &&
+            StreamlineProxy::GetNewFrameToken()(nextToken, &nextFrameId) == sl::Result::eOk)
+        {
+            for (auto marker :
+                 { sl::PCLMarker::eSimulationStart, sl::PCLMarker::eSimulationEnd, sl::PCLMarker::eRenderSubmitStart })
+                StreamlineProxy::PCLSetMarker()(marker, *nextToken);
+        }
     }
 
     if (state.swapchainInteropApi == SwapchainInteropApi::None)
@@ -2031,6 +2064,9 @@ void FGHooks::ReleaseFGSwapchain(IUnknown* swapchain, FGSwapchainRelease mode)
     {
         flipMeter->StopPresenter();
     }
+
+    // Before the queue drains: the plugin FG input's work on it is part of what the wait covers
+    PluginInputs::Detach(OptiFgDetach_SwapchainReleased);
 
     if (currentCommandQueue != nullptr && resizeFence != nullptr && resizeFenceEvent != nullptr)
     {

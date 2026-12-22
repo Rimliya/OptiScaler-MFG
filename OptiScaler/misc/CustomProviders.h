@@ -6,15 +6,8 @@
 #include <proxies/KernelBase_Proxy.h>
 #include <proxies/Ntdll_Proxy.h>
 
-#include <algorithm>
-#include <cstddef>
-#include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <map>
-#include <string_view>
-#include <vector>
 
 // Custom providers are dlls in custom/<name>/<kind> of the Opti folder, or ones an ASI plugin registered with
 // RegisterProvider. Each kind a name has is an entry in the upscaler or FG lists:
@@ -26,91 +19,10 @@
 //   custom/<name>/dlssg      nvngx_dlssg replacement, an FG Nvngx entry
 //   custom/<name>/dlssd      nvngx_dlssd replacement, a ray reconstruction (RRUpscaler) entry
 // The dll can have any name. When the folder has more dlls, like ones the dll loads itself, the standard name of the
-// kind is used (amd_fidelityfx_upscaler_dx12.dll, nvngx.dll...), else the first one. A Vulkan FFX dll other than
-// amd_fidelityfx_vk.dll takes the V2 backend type of FFX SDK 2.x.
-// For dlssg the first dll with NGX's entry points comes before the first one: a provider's own dependencies can sit
-// beside it and come first in the folder (such as XeSS's libxell.dll and libxess_fg.dll).
+// kind is used (amd_fidelityfx_upscaler_dx12.dll, nvngx.dll...), else the first one with the kind's entry points, else
+// the first one. A Vulkan FFX dll other than amd_fidelityfx_vk.dll takes the V2 backend type of FFX SDK 2.x.
 namespace CustomProviders
 {
-// Whether the dll file exports one of `names`. Read from the file's export table: nothing is loaded or run.
-inline bool FileExportsAny(const std::filesystem::path& path, std::initializer_list<std::string_view> names)
-{
-    std::ifstream file(path, std::ios::binary);
-
-    if (!file)
-        return false;
-
-    const std::vector<char> data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const auto at = [&data](size_t offset, size_t size) -> const char*
-    { return offset <= data.size() && size <= data.size() - offset ? data.data() + offset : nullptr; };
-
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(at(0, sizeof(IMAGE_DOS_HEADER)));
-
-    if (dos == nullptr || dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0)
-        return false;
-
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(at(size_t(dos->e_lfanew), sizeof(IMAGE_NT_HEADERS64)));
-
-    if (nt == nullptr || nt->Signature != IMAGE_NT_SIGNATURE ||
-        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
-        return false;
-
-    const auto& directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-
-    if (directory.VirtualAddress == 0 || directory.Size == 0)
-        return false;
-
-    const WORD sectionCount = nt->FileHeader.NumberOfSections;
-    const auto* sections = reinterpret_cast<const IMAGE_SECTION_HEADER*>(
-        at(size_t(dos->e_lfanew) + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt->FileHeader.SizeOfOptionalHeader,
-           sectionCount * sizeof(IMAGE_SECTION_HEADER)));
-
-    if (sections == nullptr)
-        return false;
-
-    const auto offsetOf = [&](DWORD rva) -> size_t
-    {
-        for (WORD i = 0; i < sectionCount; i++)
-        {
-            const auto& section = sections[i];
-            const DWORD size = std::max(section.Misc.VirtualSize, section.SizeOfRawData);
-
-            if (rva >= section.VirtualAddress && rva - section.VirtualAddress < size)
-                return size_t(rva - section.VirtualAddress) + section.PointerToRawData;
-        }
-
-        return SIZE_MAX;
-    };
-
-    const auto* exports = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(
-        at(offsetOf(directory.VirtualAddress), sizeof(IMAGE_EXPORT_DIRECTORY)));
-
-    if (exports == nullptr)
-        return false;
-
-    const auto* nameRvas = reinterpret_cast<const DWORD*>(
-        at(offsetOf(exports->AddressOfNames), size_t(exports->NumberOfNames) * sizeof(DWORD)));
-
-    if (nameRvas == nullptr)
-        return false;
-
-    for (DWORD i = 0; i < exports->NumberOfNames; i++)
-    {
-        const size_t offset = offsetOf(nameRvas[i]);
-        const char* begin = at(offset, 1);
-
-        if (begin == nullptr)
-            continue;
-
-        const std::string_view exported(begin, strnlen(begin, data.size() - offset));
-
-        if (std::ranges::find(names, exported) != names.end())
-            return true;
-    }
-
-    return false;
-}
-
 // Same values as OptiProviderKind
 enum class Kind : uint32_t
 {
@@ -121,16 +33,21 @@ enum class Kind : uint32_t
     Dlss,
     Dlssg,
     Dlssd,
+    FgInput,
     Count
 };
 
 static_assert((uint32_t) Kind::Dlssd == OptiProvider_Dlssd);
+static_assert((uint32_t) Kind::FgInput == OptiProvider_FgInput);
 
 struct KindInfo
 {
     const wchar_t* folder;
     // Fixed size, an initializer_list in an inline function's static differs between translation units
     const wchar_t* standardNames[2];
+    // Without a standard name, the first dll exporting one of these is the provider. The dlls it loads itself can
+    // sort before it, like XeSS's libxell.dll and libxess_fg.dll beside a dlssg replacement.
+    const char* entryPoints[2];
 };
 
 inline const KindInfo& Info(Kind kind)
@@ -141,8 +58,10 @@ inline const KindInfo& Info(Kind kind)
         { L"ffx_fg", { L"amd_fidelityfx_framegeneration_dx12.dll", L"amd_fidelityfx_dx12.dll" } },
         { L"ffx_fg_vk", { L"amd_fidelityfx_framegeneration_vk.dll", L"amd_fidelityfx_vk.dll" } },
         { L"dlss", { L"nvngx.dll" } },
-        { L"dlssg", { L"nvngx_dlssg.dll" } },
+        { L"dlssg", { L"nvngx_dlssg.dll" }, { "NVSDK_NGX_D3D12_Init", "NVSDK_NGX_VULKAN_Init" } },
         { L"dlssd", { L"nvngx_dlssd.dll" } },
+        // A plugin FG input, the OptiFgInput_* functions (plugin_sdk/optiscaler_plugin.h)
+        { L"fg_input", { nullptr } },
     };
 
     return infos[(size_t) kind];
@@ -154,6 +73,29 @@ inline std::filesystem::path Root()
 }
 
 inline std::filesystem::path Folder(const std::string& name) { return Root() / string_to_wstring(name); }
+
+// Whether the dll has the export, read from its export table with the dll mapped as an image resource so none of its
+// code runs (checked once per dll and export)
+inline bool FileHasExport(const std::filesystem::path& path, const char* exportName)
+{
+    static std::mutex cacheMutex;
+    static std::map<std::pair<std::wstring, std::string>, bool> cache;
+
+    std::scoped_lock lock(cacheMutex);
+    auto [it, inserted] = cache.try_emplace({ path.wstring(), exportName });
+
+    if (inserted)
+    {
+        // Normal call on purpose
+        auto image = LoadLibraryExW(path.c_str(), NULL, LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE);
+        it->second = ManualGetProcAddress(image, exportName) != nullptr;
+
+        if (image != nullptr)
+            FreeLibrary(image);
+    }
+
+    return it->second;
+}
 
 // The dll in custom/<name>/<kind>, empty when there's none
 inline std::filesystem::path DllPath(const std::string& name, Kind kind)
@@ -167,6 +109,7 @@ inline std::filesystem::path DllPath(const std::string& name, Kind kind)
             return folder / standardName;
     }
 
+    const auto& entryPoints = Info(kind).entryPoints;
     std::filesystem::path first;
 
     for (auto& entry : std::filesystem::directory_iterator(folder, error))
@@ -174,14 +117,17 @@ inline std::filesystem::path DllPath(const std::string& name, Kind kind)
         if (_wcsicmp(entry.path().extension().c_str(), L".dll") != 0)
             continue;
 
-        if (kind != Kind::Dlssg)
-            return entry.path();
-
-        if (FileExportsAny(entry.path(), { "NVSDK_NGX_D3D12_Init", "NVSDK_NGX_VULKAN_Init" }))
+        if (entryPoints[0] == nullptr)
             return entry.path();
 
         if (first.empty())
             first = entry.path();
+
+        auto hasEntryPoint = [&entry](const char* entryPoint)
+        { return entryPoint != nullptr && FileHasExport(entry.path(), entryPoint); };
+
+        if (std::ranges::any_of(entryPoints, hasEntryPoint))
+            return entry.path();
     }
 
     return first;
@@ -277,34 +223,14 @@ inline std::optional<PluginProvider> FindPlugin(const std::string& name, Kind ki
     return std::nullopt;
 }
 
-// Whether the name's provider of that kind has the export: a plugin's resolver, else the folder dll's export table,
-// mapped as an image resource so none of its code runs (checked once per dll and export)
+// Whether the name's provider of that kind has the export: a plugin's resolver, else the folder dll's export table
 inline bool HasExport(const std::string& name, Kind kind, const char* exportName)
 {
     if (auto plugin = FindPlugin(name, kind))
         return plugin->getProc(plugin->userData, exportName) != nullptr;
 
     auto path = DllPath(name, kind);
-    if (path.empty())
-        return false;
-
-    static std::mutex cacheMutex;
-    static std::map<std::pair<std::wstring, std::string>, bool> cache;
-
-    std::scoped_lock lock(cacheMutex);
-    auto [it, inserted] = cache.try_emplace({ path.wstring(), exportName });
-
-    if (inserted)
-    {
-        // Normal call on purpose
-        auto image = LoadLibraryExW(path.c_str(), NULL, LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE);
-        it->second = ManualGetProcAddress(image, exportName) != nullptr;
-
-        if (image != nullptr)
-            FreeLibrary(image);
-    }
-
-    return it->second;
+    return !path.empty() && FileHasExport(path, exportName);
 }
 
 // Exports of the name's kind, a plugin's first, then the folder's dll. Empty when there are none.

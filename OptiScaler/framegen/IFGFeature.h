@@ -62,6 +62,7 @@ class IFGFeature
     float _cameraUp[BUFFER_COUNT][3] {};       ///< The camera up normalized vector in world space.
     float _cameraRight[BUFFER_COUNT][3] {};    ///< The camera right normalized vector in world space.
     float _cameraForward[BUFFER_COUNT][3] {};  ///< The camera forward normalized vector in world space.
+    uint32_t _cameraSeq[BUFFER_COUNT] = {};    ///< CameraLatch sequence number of the camera, 0 = none
     float _meterFactor[BUFFER_COUNT] = {};
     double _ftDelta[BUFFER_COUNT] = {};
     UINT64 _interpolationWidth[BUFFER_COUNT] = {};
@@ -69,6 +70,15 @@ class IFGFeature
     std::optional<UINT> _interpolationLeft[BUFFER_COUNT];
     std::optional<UINT> _interpolationTop[BUFFER_COUNT];
     UINT _reset[BUFFER_COUNT] = {};
+
+    // Camera motion and projection from inputs that have them, row major for row vectors, cleared each new frame.
+    // Outputs without them derive what they need from the camera values above.
+    float _clipToPrevClip[BUFFER_COUNT][16] {};
+    float _prevClipToClip[BUFFER_COUNT][16] {};
+    bool _cameraMotionKnown[BUFFER_COUNT] {};
+    float _viewToClip[BUFFER_COUNT][16] {};
+    float _clipToView[BUFFER_COUNT][16] {};
+    bool _projectionKnown[BUFFER_COUNT] {};
 
     UINT64 _frameCount = 0;
     bool _allowLowerFrameId = false;
@@ -174,8 +184,19 @@ class IFGFeature
     void SetMVScale(float x, float y, int index = -1);
     void SetCameraValues(float nearValue, float farValue, float vFov, float aspectRatio, float meterFactor = 0.0f,
                          int index = -1);
+    // live: the game thread's camera of a frame that is still being simulated, it runs ahead of the rendered frames
     void SetCameraData(float cameraPosition[3], float cameraUp[3], float cameraRight[3], float cameraForward[3],
-                       int index = -1);
+                       int index = -1, bool live = false);
+
+    // A rendered frame's camera for the reprojection: the sequence number of the matching game thread camera (UeCamera,
+    // CameraScan) or of the camera published to CameraLatch. CameraLatch::renderedSeq finds it again by the camera
+    static uint32_t PublishRenderedCamera(const float cameraPosition[3], const float cameraUp[3],
+                                          const float cameraRight[3], const float cameraForward[3], bool live = false);
+
+    // Clip space of this frame to the previous one's and back, row major for row vectors
+    void SetCameraMotion(const float clipToPrevClip[16], const float prevClipToClip[16], int index = -1);
+    // The input's own projection and its inverse, row major for row vectors
+    void SetProjection(const float viewToClip[16], const float clipToView[16], int index = -1);
     void SetFrameTimeDelta(double delta, int index = -1);
     void SetReset(UINT reset, int index = -1);
     void SetInterpolationRect(UINT64 width, UINT height, int index = -1);

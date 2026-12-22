@@ -11,7 +11,6 @@ enum class GameQuirk : uint64_t
     CyberpunkHudlessState,
     FSRFGHudlessMismatchFixup, // Shader extracts UI from swapchain, alpha cut off and apply to hudless
     SkipFsr3Method,
-    FastFeatureReset,
     LoadD3D12Manually,
     LoadVulkanManually,
     KernelBaseHooks,
@@ -39,6 +38,8 @@ enum class GameQuirk : uint64_t
     VulkanDlssgSingleQueueFamily,
     SkipPresentWorkOnRemovedDevice,
     SuspendAmdXeFGWithRtss,
+    ExactSwapchainImageCount, // Vulkan: game breaks with more swapchain images than it asked for, like Mailbox has them
+    NvngxSwapchainUpgrade,    // FG Input Nvngx: DLSS-G only sees swapchains that are created through Streamline
     // Don't forget to add the new entry to printQuirks
     _
 };

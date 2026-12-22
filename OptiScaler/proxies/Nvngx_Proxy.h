@@ -13,9 +13,11 @@
 
 #include "detours/detours.h"
 
+#include <atomic>
 #include <filesystem>
 #include <list>
 #include <vulkan/vulkan.h>
+#include <inputs/LegacyVulkan.h>
 
 inline const char* project_id_override = "24480451-f00d-face-1304-0308dabad187";
 constexpr unsigned long long app_id_override = 0x24480451;
@@ -198,47 +200,6 @@ inline void HookNgxApi(HMODULE nvngx)
         if (detourResult != NO_ERROR)
         {
             LOG_ERROR("Failed to hook NVSDK_NGX_XXXXXX_GetFeatureRequirements: {:X}", detourResult);
-            Original_D3D11_GetFeatureRequirements = nullptr;
-            Original_D3D12_GetFeatureRequirements = nullptr;
-            Original_Vulkan_GetFeatureRequirements = nullptr;
-            Original_Vulkan_GetFeatureInstanceExtensionRequirements = nullptr;
-            Original_Vulkan_GetFeatureDeviceExtensionRequirements = nullptr;
-        }
-    }
-}
-
-inline void UnhookApis()
-{
-    // NvApi hook stays, it is only installed when nvapi gets loaded
-    if (Original_D3D11_GetFeatureRequirements != nullptr || Original_D3D12_GetFeatureRequirements != nullptr)
-    {
-        DetourTransactionBegin();
-        DetourUpdateThread(GetCurrentThread());
-
-        if (Original_D3D11_GetFeatureRequirements != nullptr)
-            DetourDetach(&(PVOID&) Original_D3D11_GetFeatureRequirements, Hooked_Dx11_GetFeatureRequirements);
-
-        if (Original_D3D12_GetFeatureRequirements != nullptr)
-            DetourDetach(&(PVOID&) Original_D3D12_GetFeatureRequirements, Hooked_Dx12_GetFeatureRequirements);
-
-        if (Original_Vulkan_GetFeatureRequirements != nullptr)
-            DetourDetach(&(PVOID&) Original_Vulkan_GetFeatureRequirements, Hooked_Vulkan_GetFeatureRequirements);
-
-        if (Original_Vulkan_GetFeatureInstanceExtensionRequirements != nullptr)
-            DetourDetach(&(PVOID&) Original_Vulkan_GetFeatureInstanceExtensionRequirements,
-                         Hooked_Vulkan_GetFeatureInstanceExtensionRequirements);
-
-        if (Original_Vulkan_GetFeatureDeviceExtensionRequirements != nullptr)
-            DetourDetach(&(PVOID&) Original_Vulkan_GetFeatureDeviceExtensionRequirements,
-                         Hooked_Vulkan_GetFeatureDeviceExtensionRequirements);
-
-        auto detourResult = DetourTransactionCommit();
-        if (detourResult != NO_ERROR)
-        {
-            LOG_ERROR("Failed to unhook NVSDK_NGX_XXXXXX_GetFeatureRequirements: {:X}", detourResult);
-        }
-        else
-        {
             Original_D3D11_GetFeatureRequirements = nullptr;
             Original_D3D12_GetFeatureRequirements = nullptr;
             Original_Vulkan_GetFeatureRequirements = nullptr;
@@ -634,6 +595,9 @@ class NVNGXProxy
 {
   private:
     inline static NvngxModule _module;
+    // Discovery can run before NGX initialization. Publish only the runtime's
+    // own resolved entry, never a custom provider or a partly loaded table.
+    inline static std::atomic<PFN_VULKAN_RequiredExtensions> _legacyRequirements { nullptr };
 
     // std::map so the pointers handed out stay valid
     inline static std::map<std::string, CustomNgxModule> _customModules;
@@ -781,6 +745,7 @@ class NVNGXProxy
     inline static bool _cudaInited = false;
     inline static bool _dx11Inited = false;
     inline static bool _dx12Inited = false;
+    inline static bool _dx12WithoutReShade = false;
     inline static bool _vulkanInited = false;
 
     inline static void LogCallback(const char* message, NVSDK_NGX_Logging_Level loggingLevel,
@@ -865,6 +830,9 @@ class NVNGXProxy
             HookNgxApi(_module.dll);
 
             _module.LoadExports();
+            const auto query = LegacyVulkan::OwnedQuery(_module.VULKAN_RequiredExtensions, _module.dll, dllModule,
+                                                        nvngxModule != nullptr);
+            _legacyRequirements.store(query, std::memory_order_release);
         }
     }
 
@@ -939,6 +907,11 @@ class NVNGXProxy
             Config::Instance()->LogLevel < 2 ? NVSDK_NGX_LOGGING_LEVEL_VERBOSE : NVSDK_NGX_LOGGING_LEVEL_ON;
         fcInfo->LoggingInfo.LoggingCallback = LogCallback;
         fcInfo->LoggingInfo.DisableOtherLoggingSinks = true;
+    }
+
+    static PFN_VULKAN_RequiredExtensions LegacyRequirements()
+    {
+        return _legacyRequirements.load(std::memory_order_acquire);
     }
 
     static HMODULE NVNGXModule() { return _module.dll; }
@@ -1038,10 +1011,28 @@ class NVNGXProxy
     }
 
     // DirectX12
+    // DLSSG output's Streamline shares NGX with the game and is on the real device. NGX's descriptors don't work
+    // on ReShade's command lists then, so the game's device and command lists are unwrapped for NGX too.
+    // Stays as it was at NGX's init, the output can change later.
+    static ID3D12Device* NgxDevice(ID3D12Device* device)
+    {
+        if (!_dx12Inited)
+            _dx12WithoutReShade = State::Instance().activeFgOutput == FGOutput::DLSSG;
+
+        return _dx12WithoutReShade ? Util::WithoutReShade(device) : device;
+    }
+
+    static ID3D12GraphicsCommandList* NgxCommandList(ID3D12GraphicsCommandList* cmdList)
+    {
+        return _dx12WithoutReShade ? Util::WithoutReShade(cmdList) : cmdList;
+    }
+
     static bool InitDx12(ID3D12Device* InDevice)
     {
         if (_dx12Inited)
             return true;
+
+        InDevice = NgxDevice(InDevice);
 
         InitNVNGX();
 

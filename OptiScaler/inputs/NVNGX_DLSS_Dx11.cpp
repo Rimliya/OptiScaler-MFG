@@ -13,6 +13,7 @@
 
 #include <with_dx12/with_dx12.h>
 #include "FG/Upscaler_Inputs_Dx11wDx12.h"
+#include "FG/Plugin_Inputs.h"
 #include <hudfix/Hudfix_Dx11.h>
 
 #include <ankerl/unordered_dense.h>
@@ -307,14 +308,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_Shutdown()
 
     shutdown = true;
 
-    // for (auto const& [key, val] : Dx11Contexts)
-    //{
-    //     if (val.feature)
-    //         NVSDK_NGX_D3D11_ReleaseFeature(val.feature->Handle());
-    // }
-
-    // Dx11Contexts.clear();
-
     if (const auto dlssFeature = dynamic_cast<DLSSFeatureDx11*>(State::Instance().currentFeature))
         dlssFeature->Shutdown(D3D11Device);
 
@@ -327,10 +320,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_Shutdown()
         auto result = NVNGXProxy::D3D11_Shutdown()();
         NVNGXProxy::SetDx11Inited(false);
     }
-
-    // Unhooking and cleaning stuff causing issues during shutdown.
-    // Disabled for now to check if it cause any issues
-    // HooksDx::UnHook();
 
     shutdown = false;
     State::Instance().nvngxDx11Inited = false;
@@ -798,6 +787,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(ID3D11DeviceConte
     if (suppressDx11HudfixTracking)
         Hudfix_Dx11::SetSkipStatus(true);
 
+    // An upscaler call of the game's, for the plugin FG input
+    PluginInputs::NoteGameUpscale();
     auto upscaleResult = deviceContext->Evaluate(InDevCtx, InParameters);
     activeContext->lastEvalFrame = state.frameCount;
 

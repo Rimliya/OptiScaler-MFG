@@ -122,7 +122,6 @@ class InputCommon
     static bool update_low_latency_tech(IUnknown* pDevice, API api, std::optional<LowLatencyMode> mode = std::nullopt);
     static void add_marker_to_report(const MarkerParams& marker_params);
     static bool copy_frame_reports(FrameReport* reports); // NVAPI_BUFFER_SIZE reports, oldest first
-    static bool output_latency(NV_LATENCY_RESULT_PARAMS* latency_params);
 
     // The API of the call's device
     static API device_api(const InputContext& inputContext, IUnknown* pDevice);
@@ -137,6 +136,9 @@ class InputCommon
 
   public:
     static InputResult set_low_latency_tech(IUnknown* pDevice, LowLatencyMode mode);
+
+    // The D3D Reflex or the LatencyFleX 2 output's own reports, with the GPU's times. false for other outputs.
+    static bool output_latency(NV_LATENCY_RESULT_PARAMS* latency_params);
 
     // The time the output slept since the last call, 0 if it didn't
     static double take_sleep_ms() { return last_sleep_ms.exchange(0.0); }
@@ -193,6 +195,11 @@ class InputCommon
     static void dlssg_game_present(ID3D12CommandQueue* gameQueue, bool fgActive, uint32_t generatedFrames,
                                    bool presented);
 
+    // A D3D12 queue of OptiScaler's own that runs frame generation work outside the game's frames (the flip meter's FG
+    // queue with the FG overlap): left out of LatencyFleX 2's timing and marked out of band for the driver's Reflex,
+    // as DLSSG does with its queue. Any thread, once per queue.
+    static void fg_queue_created(ID3D12CommandQueue* queue);
+
     // The Reflex output reports that frame multiplier to the driver (Reflex Sync), which then applies the FPS limit
     // to the output frames itself
     static bool output_reports_fg_multiplier();
@@ -215,7 +222,7 @@ class InputCommon
     static LowLatencyMode default_output(API api);
 
     // Why the GPU can't run the output, nullptr when it can: Reflex needs the driver's Reflex, AntiLag an AMD GPU
-    // (and VK_AMD_anti_lag on Vulkan)
+    // (and VK_AMD_anti_lag on Vulkan), LatencyFleX 2 DXVK for D3D11 and the game device's features on Vulkan
     static const char* output_unavailable(LowLatencyMode output, API api);
 
     // The driver's Reflex: an Nvidia GPU with its nvapi on D3D (fakenvapi's isn't Reflex), with VK_NV_low_latency2

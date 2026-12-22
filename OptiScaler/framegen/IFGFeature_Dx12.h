@@ -48,11 +48,6 @@ struct LockedDx12Resource
 class IFGFeature_Dx12 : public virtual IFGFeature
 {
   private:
-    ID3D12GraphicsCommandList* _copyCommandList[BUFFER_COUNT] {};
-    ID3D12CommandAllocator* _copyCommandAllocator[BUFFER_COUNT] {};
-
-    bool InitCopyCmdList();
-    void DestroyCopyCmdList();
     bool WaitForUIAllocator(UINT index);
     bool SubmitUICommandList(UINT index);
 
@@ -113,6 +108,10 @@ class IFGFeature_Dx12 : public virtual IFGFeature
     // Frees per frame copies and helper buffers, they get recreated on demand
     virtual void ReleaseResourceCopies();
 
+    // After releasing the swapchain, the next one can be on another device (DX12 -> Vulkan -> DX12). CreateContext has
+    // to run again
+    void ForgetDevice();
+
     virtual bool CreateSwapchainInternal(IDXGIFactory* factory, ID3D12CommandQueue* cmdQueue,
                                          DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** swapChain) = 0;
     virtual bool CreateSwapchain1Internal(IDXGIFactory* factory, ID3D12CommandQueue* cmdQueue, HWND hwnd,
@@ -160,7 +159,6 @@ class IFGFeature_Dx12 : public virtual IFGFeature
     ID3D12GraphicsCommandList* GetSCCommandList(int index = -1);
 
     LockedDx12Resource GetResource(FG_ResourceType type, int index = -1);
-    bool GetResourceCopy(FG_ResourceType type, D3D12_RESOURCE_STATES bufferState, ID3D12Resource* output);
     ID3D12CommandQueue* GetCommandQueue();
 
     bool HasResource(FG_ResourceType type, int index = -1) override final;
@@ -168,5 +166,5 @@ class IFGFeature_Dx12 : public virtual IFGFeature
     const Reproject* GetReproject() const override { return _reproject.get(); };
 
     IFGFeature_Dx12() = default;
-    virtual ~IFGFeature_Dx12() { DestroyCopyCmdList(); }
+    virtual ~IFGFeature_Dx12() = default;
 };

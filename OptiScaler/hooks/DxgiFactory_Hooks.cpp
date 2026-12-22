@@ -3,6 +3,7 @@
 
 #include "D3D11_Hooks.h"
 #include "D3D12_Hooks.h"
+#include "Streamline_Hooks.h"
 
 #include <Config.h>
 
@@ -13,6 +14,7 @@
 #include <with_dx12/with_dx12.h>
 #include <wrapped/wrapped_swapchain.h>
 #include <with_dx12/dx11_with_dx12_sc.h>
+#include <inputs/FG/Plugin_Inputs.h>
 
 #include <d3d11.h>
 #include <magic_enum.hpp>
@@ -24,6 +26,64 @@
 #ifdef DETAILED_SC_LOGS
 #include <magic_enum.hpp>
 #endif
+
+namespace
+{
+enum class SwapchainStackCaller
+{
+    Other,
+    XeFG,
+    Streamline,
+};
+
+struct ScopedBool
+{
+    bool& value;
+    bool previous;
+
+    explicit ScopedBool(bool& v) : value(v), previous(v) { value = true; }
+    ~ScopedBool() { value = previous; }
+};
+
+// Overlays hooking DXGI can sit between the real caller and our hook, so inspect the stack
+SwapchainStackCaller InspectSwapchainCaller()
+{
+    void* frames[24];
+    const auto count = CaptureStackBackTrace(0, 24, frames, nullptr);
+
+    for (USHORT i = 0; i < count; i++)
+    {
+        const auto module = Util::GetCallerModule(frames[i]);
+        if (module == nullptr)
+            continue;
+
+        if (module == StreamlineHooks::hookedInterposerModule)
+            return SwapchainStackCaller::Streamline;
+
+        const auto name = Util::WhoIsTheCaller(frames[i]);
+        if (_stricmp(name.c_str(), "libxess_fg.dll") == 0)
+            return SwapchainStackCaller::XeFG;
+
+        if (_stricmp(name.c_str(), "sl.interposer.dll") == 0 || _stricmp(name.c_str(), "sl.dlss_g.dll") == 0)
+            return SwapchainStackCaller::Streamline;
+    }
+
+    return SwapchainStackCaller::Other;
+}
+
+bool IsD3D12CommandQueue(IUnknown* pDevice)
+{
+    if (pDevice == nullptr)
+        return false;
+
+    ID3D12CommandQueue* cq = nullptr;
+    if (pDevice->QueryInterface(IID_PPV_ARGS(&cq)) != S_OK || cq == nullptr)
+        return false;
+
+    cq->Release();
+    return true;
+}
+} // namespace
 
 // When ReShade hooks DXGI before Opti, FG libraries create their swapchain inside ReShade's hook,
 // which then passes its proxy queue on to DXGI. ReShade loaded by Opti hooks after, it needs its proxy.
@@ -79,6 +139,37 @@ void DxgiFactoryHooks::ResolveInteropSize(HWND hWnd, UINT& width, UINT& height)
         height = static_cast<UINT>(rect.bottom - rect.top);
 }
 
+bool DxgiFactoryHooks::OutputAtWindow(ID3D11Device* device, HWND hWnd, DXGI_FORMAT fgFormat, UINT& width, UINT& height)
+{
+    // The convert pass writes the FG swapchain's format through a typed UAV: those always allowed at feature level
+    // 11_0, B8G8R8A8 where the device says so
+    bool writable = fgFormat == DXGI_FORMAT_R8G8B8A8_UNORM || fgFormat == DXGI_FORMAT_R10G10B10A2_UNORM ||
+                    fgFormat == DXGI_FORMAT_R16G16B16A16_FLOAT;
+
+    if (!writable && fgFormat == DXGI_FORMAT_B8G8R8A8_UNORM && device != nullptr)
+    {
+        D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support { fgFormat, 0 };
+        writable = SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) &&
+                   (support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE) != 0;
+    }
+
+    UINT wanted = width, wantedHeight = height;
+
+    if (!PluginInputs::OutputAtWindow(hWnd, wanted, wantedHeight))
+        return false;
+
+    if (!writable)
+    {
+        LOG_WARN("Dx11wDx12 FG swapchain stays at the game's {}x{}: its format {} can't be written by the stretch", width,
+                 height, (UINT) fgFormat);
+        return false;
+    }
+
+    width = wanted;
+    height = wantedHeight;
+    return true;
+}
+
 bool DxgiFactoryHooks::PrepareDx12FlipFormat(DXGI_FORMAT& format)
 {
     switch (format)
@@ -95,7 +186,19 @@ bool DxgiFactoryHooks::PrepareDx12FlipFormat(DXGI_FORMAT& format)
         format = DXGI_FORMAT_B8G8R8A8_UNORM;
         return true;
 
+    // XeFG and DLSSG reject FP16 swapchains. The game keeps its scRGB buffers, Dx11wDx12SC encodes each frame as HDR10
     case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        // The plugin FG input may keep FP16 (its HDR10 switch off): XeFG and DLSSG then generate nothing, as before
+        if ((PluginInputs::Options() & OptiFgOption_KeepFp16) != 0)
+        {
+            LOG_INFO("Dx11wDx12 keeps the game's R16G16B16A16_FLOAT, the plugin FG input asks for it");
+            return true;
+        }
+
+        LOG_INFO("Dx11wDx12 presenting the game's R16G16B16A16_FLOAT (scRGB) as R10G10B10A2_UNORM HDR10");
+        format = DXGI_FORMAT_R10G10B10A2_UNORM;
+        return true;
+
     case DXGI_FORMAT_B8G8R8A8_UNORM:
     case DXGI_FORMAT_R8G8B8A8_UNORM:
     case DXGI_FORMAT_R10G10B10A2_UNORM:
@@ -504,6 +607,35 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, IUnknown* p
         return res;
     }
 
+    // FG Input Nvngx: see CreateSwapChainForHwnd. Streamline calls back into this hook for the real creation
+    static thread_local bool throughStreamline = false;
+    if (!throughStreamline && StreamlineHooks::nvngxUpgrade() && IsD3D12CommandQueue(pDevice))
+    {
+        const auto stackCaller = InspectSwapchainCaller();
+        if (stackCaller == SwapchainStackCaller::XeFG)
+            return DXGI_ERROR_UNSUPPORTED;
+
+        if (stackCaller == SwapchainStackCaller::Other)
+        {
+            if (auto* slFactory = StreamlineHooks::upgradeFactory(realFactory))
+            {
+                HRESULT result;
+                {
+                    ScopedBool guard(throughStreamline);
+                    result = slFactory->CreateSwapChain(pDevice, pDesc, ppSwapChain);
+                }
+                slFactory->Release();
+
+                LOG_INFO("Nvngx FG: swapchain created through Streamline: {:X}", (UINT) result);
+
+                if (SUCCEEDED(result))
+                    return result;
+
+                *ppSwapChain = nullptr; // Streamline refused, create it the regular way
+            }
+        }
+    }
+
     DXGI_SWAP_CHAIN_DESC localDesc {};
     memcpy(&localDesc, pDesc, sizeof(DXGI_SWAP_CHAIN_DESC));
 
@@ -633,9 +765,11 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, IUnknown* p
             D3D11Hooks::HookToDevice(device);
             State::Instance().currentD3D11Device = device;
 
-            if (!_skipFGSwapChainCreation && State::Instance().activeFgInput == FGInput::Upscaler &&
-                State::Instance().activeFgOutput != FGOutput::NoFG &&
-                State::Instance().activeFgInput != FGInput::NvngxFG &&
+            if (!_skipFGSwapChainCreation &&
+                ((State::Instance().activeFgInput == FGInput::Upscaler &&
+                  State::Instance().activeFgOutput != FGOutput::NoFG &&
+                  State::Instance().activeFgInput != FGInput::NvngxFG) ||
+                 PluginInputs::InteropWanted()) &&
                 !FGHooks::IsOtherWindowThanFG(localDesc.OutputWindow))
             {
                 auto hiddenHwnd = CreateHiddenSwapchainWindow();
@@ -674,6 +808,7 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, IUnknown* p
                     {
                         {
                             ScopedSkipFGSCCreation skipFGSCCreation {};
+                            PluginInputs::Dx11Scope dx11Scope {};
                             fgScResult = FGHooks::CreateSwapChain(realFactory, dx12Queue, &fgDesc, &fgSwapChain);
                             fgSwapChainIsRealFG = SUCCEEDED(fgScResult) && fgSwapChain != nullptr;
                         }
@@ -922,6 +1057,48 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
         return result;
     }
 
+    // FG Input Nvngx: DLSS-G only sees swapchains that are created through Streamline; a game that presents on an XeFG
+    // or FSR FG swapchain never hands one over. XeFG's own swapchain is refused so the engine falls back to a plain one
+    // that goes through Streamline instead. Streamline calls back into this hook for the real creation
+    static thread_local bool throughStreamline = false;
+    if (!throughStreamline && StreamlineHooks::nvngxUpgrade() && IsD3D12CommandQueue(pDevice))
+    {
+        const auto stackCaller = InspectSwapchainCaller();
+        if (stackCaller == SwapchainStackCaller::XeFG)
+        {
+            if (firstCall)
+                _skipFGSwapChainCreation = false;
+
+            return DXGI_ERROR_UNSUPPORTED;
+        }
+
+        if (stackCaller == SwapchainStackCaller::Other)
+        {
+            if (auto* slFactory = StreamlineHooks::upgradeFactory(realFactory))
+            {
+                HRESULT result;
+                {
+                    ScopedBool guard(throughStreamline);
+                    result = slFactory->CreateSwapChainForHwnd(pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
+                                                               ppSwapChain);
+                }
+                slFactory->Release();
+
+                LOG_INFO("Nvngx FG: swapchain created through Streamline: {:X}", (UINT) result);
+
+                if (SUCCEEDED(result))
+                {
+                    if (firstCall)
+                        _skipFGSwapChainCreation = false;
+
+                    return result;
+                }
+
+                *ppSwapChain = nullptr; // Streamline refused, create it the regular way
+            }
+        }
+    }
+
     DXGI_SWAP_CHAIN_DESC1 localDesc {};
     memcpy(&localDesc, pDesc, sizeof(DXGI_SWAP_CHAIN_DESC1));
 
@@ -1059,9 +1236,12 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
             D3D11Hooks::HookToDevice(device);
             State::Instance().currentD3D11Device = device;
 
-            if (!_skipFGSwapChainCreation && State::Instance().activeFgInput == FGInput::Upscaler &&
-                State::Instance().activeFgOutput != FGOutput::NoFG &&
-                State::Instance().activeFgInput != FGInput::NvngxFG && !FGHooks::IsOtherWindowThanFG(hWnd))
+            if (!_skipFGSwapChainCreation &&
+                ((State::Instance().activeFgInput == FGInput::Upscaler &&
+                  State::Instance().activeFgOutput != FGOutput::NoFG &&
+                  State::Instance().activeFgInput != FGInput::NvngxFG) ||
+                 PluginInputs::InteropWanted()) &&
+                !FGHooks::IsOtherWindowThanFG(hWnd))
             {
                 // For dx11 swapchain
                 auto hiddenHwnd = CreateHiddenSwapchainWindow();
@@ -1098,6 +1278,7 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
                     {
                         {
                             ScopedSkipFGSCCreation skipFGSCCreation {};
+                            PluginInputs::Dx11Scope dx11Scope {};
                             fgScResult = FGHooks::CreateSwapChainForHwnd(
                                 realFactory, dx12Queue, hWnd, &fgDesc,
                                 pFullscreenDesc != nullptr ? &localFullscreenDesc : nullptr, pRestrictToOutput,

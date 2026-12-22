@@ -44,6 +44,10 @@
 
 #include <nvapi/NvApiHooks.h>
 
+#include <low_latency/input/camera_scan.h>
+#include <low_latency/input/ue_camera.h>
+
+#include <shaders/reproject/CameraGate_Dx12.h>
 #include "spoofing/User32_Spoofing.h"
 
 #include <cwctype>
@@ -1499,6 +1503,12 @@ static void printQuirks(flag_set<GameQuirk>& quirks)
     if (quirks & GameQuirk::SuspendAmdXeFGWithRtss)
         stringQuirks.push_back("Suspend AMD XeFG passthrough if RTSS is loaded");
 
+    if (quirks & GameQuirk::ExactSwapchainImageCount)
+        stringQuirks.push_back("Limit Vulkan swapchains to the image count the game asked for");
+
+    if (quirks & GameQuirk::NvngxSwapchainUpgrade)
+        stringQuirks.push_back("Create the game's swapchain through Streamline");
+
     state->detectedQuirks.append_range(stringQuirks);
     for (auto& stringQuirk : stringQuirks)
         spdlog::info("Quirk: {}", stringQuirk);
@@ -1862,10 +1872,18 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         State::Instance().activeFgNvngxCustom = State::Instance().fgNvngxCustom;
         State::Instance().activeFsrFgProvider = Config::Instance()->FSRFGProvider.value_or("");
 
+        // The plugin FG input runs without frame generation too (its upscaler, as the standalone mod's FG off): with
+        // no FG output its frames are presented through XeFG's swapchain with generation held off (Plugin_Inputs Apply)
+        if (State::Instance().activeFgOutput == FGOutput::NoFG && State::Instance().activeFgInput == FGInput::Plugin)
+        {
+            spdlog::info("FG Input Plugin without an FG Output: XeFG's swapchain presents its frames, no frames are generated");
+            State::Instance().activeFgOutput = FGOutput::XeFG;
+            State::Instance().pluginWithoutFg = true;
+        }
+
         // Ensure valid FG configuration
         if (State::Instance().activeFgOutput == FGOutput::NoFG && State::Instance().activeFgInput != FGInput::NoFG &&
-            State::Instance().activeFgInput != FGInput::NvngxFG &&
-            State::Instance().activeFgInput != FGInput::ForceXeLL)
+            State::Instance().activeFgInput != FGInput::NvngxFG)
         {
             spdlog::warn("FG Input {} without an FG Output, using none",
                          magic_enum::enum_name(State::Instance().activeFgInput));
@@ -2200,7 +2218,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
             HookFSR3ExeInputs();
         }
-        // HookFfxExeInputs();
 
         if (State::Instance().activeFgInput == FGInput::FSRFG30)
         {
@@ -2260,15 +2277,15 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
     case DLL_PROCESS_DETACH:
         State::Instance().isShuttingDown = true;
 
-        // Unhooking and cleaning stuff causing issues during shutdown.
-        // Disabled for now to check if it cause any issues
-        // UnhookApis();
-        // unhookStreamline();
-        // unhookGdi32();
-        // unhookWintrust();
-        // unhookCrypt32();
-        // unhookAdvapi32();
-        // DetachHooks();
+        // Not null: the process is exiting, not just unloading the DLL
+        if (lpReserved != nullptr)
+            CameraGate_Dx12::OnProcessExit();
+
+        // Its threads log, they end before the logger
+        UeCamera::Shutdown();
+        CameraScan::Shutdown();
+
+        // Hooks are left in place, removing them caused issues during shutdown
 
         if (skModule != nullptr)
             NtdllProxy::FreeLibrary_Ldr(skModule);

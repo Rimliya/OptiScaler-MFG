@@ -164,6 +164,9 @@
     <ClInclude Include="proxies\FfxModule.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="hooks\ExactSwapchain_Vk.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="hooks\Vulkan_Hooks.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -329,6 +332,12 @@
     <ClInclude Include="..\plugin_sdk\optiscaler_plugin.h">
       <Filter>Plugins</Filter>
     </ClInclude>
+    <ClInclude Include="include\imgui\imgui_modern_font.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\imgui\imgui_modern_theme.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="menu\menu_common.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -381,9 +390,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="inputs\NVNGX_DLSS.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="inputs\FfxApiExe_Dx12.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="inputs\XeSS_Base.h">
@@ -503,9 +509,6 @@
     <ClInclude Include="shaders\depth_transfer\DT_Dx11.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="shaders\depth_transfer\precompile\dt_Shader_Dx11.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="shaders\resource_flip\RF_Common.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -607,6 +610,9 @@
     </ClInclude>
     <ClInclude Include="inputs\FG\XeFG_Inputs_Dx12.h">
       <Filter>Header Files</Filter>
+    <ClInclude Include="inputs\FG\Plugin_Inputs.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     </ClInclude>
     <ClInclude Include="fsr4\FSR4DriverProviderDx12.h">
       <Filter>Header Files</Filter>
@@ -708,9 +714,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="shaders\Shader_Vk.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="shaders\Shader_VkUtils.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="shaders\rcas\RCAS_Vk.h">
@@ -875,7 +878,7 @@
     <ClInclude Include="low_latency\low_latency_tech\ll_antilag_vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="low_latency\low_latency_tech\ll_latencyflex.h">
+    <ClInclude Include="low_latency\low_latency_tech\ll_latencyflex1.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="low_latency\low_latency_tech\ll_latencyflex2.h">
@@ -935,7 +938,31 @@
     <ClInclude Include="hooks\Hook_Utils.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="framegen\overlap\FGOverlap.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="framegen\overlap\FGOverlapCore_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="framegen\overlap\FGOverlapStreamlineHost_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="framegen\overlap\FGOverlapFlipMeterHost_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="framegen\overlap\FGOverlapPacer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="framegen\nvngx\FollowUpLists_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="framegen\nvngx\Nvngx_FG.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="framegen\nvngx\NvngxReprojection_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="framegen\nvngx\Nvngx_Native.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="framegen\nvngx\NvngxVkLayouts.h">
@@ -1034,6 +1061,18 @@
     <ClInclude Include="shaders\rcas\shaders\OPTI_SHARPEN_FP16P_Shader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="shaders\rcas\shaders\OPTI_SHARPEN_NV4P2_B50_FP32_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\rcas\shaders\OPTI_SHARPEN_RICH_FP32_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\rcas\shaders\OPTI_SHARPEN_NV4P2_B50_FP16P_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\rcas\shaders\OPTI_SHARPEN_RICH_FP16P_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="shaders\rcas\shaders\DA_DAS_Shader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -1059,6 +1098,24 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="low_latency\input\input_uell.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="low_latency\input\camera_scan.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="low_latency\input\camera_scan_core.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="low_latency\input\safe_reader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="low_latency\input\ue_camera.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="low_latency\input\ue_camera_core.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="low_latency\input\ue_camera_matcher.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="with_dx12\dx11_with_dx12.h">
@@ -1139,9 +1196,6 @@
     <ClInclude Include="framegen\nvngx\Nvngx_Arturs.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="framegen\nvngx\Nvngx_Combo.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="misc\SkipSpoof.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -1217,6 +1271,12 @@
     <ClInclude Include="shaders\reproject\precompile\reproject_stats_Shader_Vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="shaders\reproject\precompile\reproject_splat_Shader_Vk.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\reproject\precompile\reproject_clear_Shader_Vk.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="shaders\reproject\Reproject_Dx12.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -1233,6 +1293,18 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="shaders\reproject\mouseInputs\InputCollection.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\reproject\CameraLatch.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\reproject\CameraGate_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\reproject\CameraWait.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\reproject\PersonDetector.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="shaders\reproject\mouseInputs\RawInputHook.h">
@@ -1278,6 +1350,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="shaders\reproject\precompile\reproject_stats_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\reproject\precompile\reproject_splat_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\reproject\precompile\reproject_clear_Shader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
@@ -1403,6 +1481,9 @@
     <ClCompile Include="inputs\XeSS_UE_Dx12.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="hooks\ExactSwapchain_Vk.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="hooks\Vulkan_Hooks.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -1472,6 +1553,9 @@
     <ClCompile Include="plugins\PluginApi.cpp">
       <Filter>Plugins</Filter>
     </ClCompile>
+    <ClCompile Include="include\imgui\imgui_modern_theme.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="menu\menu_common.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -1518,9 +1602,6 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="inputs\FfxApi_Vk.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="inputs\FfxApiExe_Dx12.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="inputs\XeSS_Base.cpp">
@@ -1618,6 +1699,9 @@
     </ClCompile>
     <ClCompile Include="inputs\FG\XeFG_Inputs_Dx12.cpp">
       <Filter>Source Files</Filter>
+    <ClCompile Include="inputs\FG\Plugin_Inputs.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     </ClCompile>
     <ClCompile Include="fsr4\FSR4DriverProviderDx12.cpp">
       <Filter>Source Files</Filter>
@@ -1754,7 +1838,7 @@
     <ClCompile Include="low_latency\low_latency_tech\ll_antilag_vk.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="low_latency\low_latency_tech\ll_latencyflex.cpp">
+    <ClCompile Include="low_latency\low_latency_tech\ll_latencyflex1.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="low_latency\low_latency_tech\ll_latencyflex2.cpp">
@@ -1808,7 +1892,31 @@
     <ClCompile Include="OptiTypes.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="framegen\overlap\FGOverlap.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="framegen\overlap\FGOverlapCore_Dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="framegen\overlap\FGOverlapStreamlineHost_Dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="framegen\overlap\FGOverlapFlipMeterHost_Dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="framegen\overlap\FGOverlapPacer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="framegen\nvngx\FollowUpLists_Dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="framegen\nvngx\Nvngx_FG.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="framegen\nvngx\NvngxReprojection_Dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="framegen\nvngx\Nvngx_Native.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="NVNGX_Parameter.cpp">
@@ -1907,6 +2015,21 @@
     <ClCompile Include="low_latency\input\input_uell.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="low_latency\input\camera_scan.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="low_latency\input\camera_scan_core.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="low_latency\input\safe_reader.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="low_latency\input\ue_camera.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="low_latency\input\ue_camera_core.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="with_dx12\dx11_with_dx12.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -1967,9 +2090,6 @@
     <ClCompile Include="framegen\nvngx\Nvngx_Arturs.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="framegen\nvngx\Nvngx_Combo.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="misc\SkipSpoof.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -2025,6 +2145,15 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="shaders\reproject\mouseInputs\InputCollection.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\reproject\CameraGate_Dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\reproject\CameraLatch.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\reproject\PersonDetector.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="shaders\reproject\mouseInputs\RawInputHook.cpp">

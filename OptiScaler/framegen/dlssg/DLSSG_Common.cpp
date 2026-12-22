@@ -3,7 +3,9 @@
 #include "DLSSG_Common.h"
 
 #include <hooks/Reflex_Hooks.h>
+#include <framegen/IFGFeature_Dx12.h>
 #include <framegen/nvngx/Nvngx_FG.h>
+#include <framegen/overlap/FGOverlapStreamlineHost_Dx12.h>
 
 #include <magic_enum.hpp>
 
@@ -33,6 +35,8 @@ void DLSSG_Common::Activate()
         if (StreamlineProxy::ReflexSetOptions() != nullptr)
             StreamlineProxy::ReflexSetOptions()(reflexConst);
 
+        _queueParallelism = QueueParallelism();
+
         UpdateTarget();
         _isActive = true;
 
@@ -47,9 +51,13 @@ void DLSSG_Common::Deactivate()
 
     if (_isActive)
     {
+        WaitForTaggedInputs();
+
         sl::DLSSGOptions options {};
         options.mode = sl::DLSSGMode::eOff;
-        options.queueParallelismMode = sl::DLSSGQueueParallelismMode::eBlockPresentingClientQueue;
+
+        // Same mode as the eOn options before, it changes only between an eOff and the next eOn
+        options.queueParallelismMode = _queueParallelism;
 
         if (StreamlineProxy::DLSSGSetOptions() != nullptr)
             StreamlineProxy::DLSSGSetOptions()(_viewport, options); // Potential crash point on exit
@@ -80,13 +88,44 @@ void DLSSG_Common::QueryState()
     if (StreamlineProxy::DLSSGGetState()(_viewport, dlssgState, &dlssgOptions) == sl::Result::eOk)
     {
         _streamlineMaxInterpolationCount = dlssgState.numFramesToGenerateMax;
-        _maxInterpolationCount = Nvngx_FG::limitToProvider(dlssgState.numFramesToGenerateMax);
-        State::Instance().dlssgMfgMax = _maxInterpolationCount;
+
+        // Streamline's own, the menu limits it to the nvngx providers like the count sent is
+        State::Instance().dlssgMfgMax = _streamlineMaxInterpolationCount;
+
+        _streamlineSupportsDMFG = dlssgState.bIsDynamicMFGSupported == sl::Boolean::eTrue;
+
+        LimitToProvider();
         LOG_INFO("Max supported interpolations: {} (Streamline's: {})", _maxInterpolationCount,
                  dlssgState.numFramesToGenerateMax);
 
-        _supportsDMFG = dlssgState.bIsDynamicMFGSupported == sl::Boolean::eTrue;
+        // D3D12: the FG overlap logs whether this is the fence its queue hooks saw the game's queue wait on
+        if (dynamic_cast<IFGFeature_Dx12*>(this) != nullptr)
+            FGOverlapStreamlineHost_Dx12::ReportInputsFence(dlssgState.inputsProcessingCompletionFence);
     }
+}
+
+void DLSSG_Common::LimitToProvider()
+{
+    // Read first, a change while limiting gets another pass
+    _providerState = ((uint64_t) Nvngx_FG::Generation() << 1) | (Nvngx_FG::SwitchPending() ? 1 : 0);
+    _maxInterpolationCount = Nvngx_FG::limitToProvider(_streamlineMaxInterpolationCount);
+
+    // Streamline's dynamic mode picks counts up to its own maximum, a lower provider limit doesn't hold with it
+    _supportsDMFG = _streamlineSupportsDMFG && _maxInterpolationCount >= _streamlineMaxInterpolationCount;
+}
+
+void DLSSG_Common::FollowProvider()
+{
+    const uint64_t providerState = ((uint64_t) Nvngx_FG::Generation() << 1) | (Nvngx_FG::SwitchPending() ? 1 : 0);
+
+    if (providerState == _providerState)
+        return;
+
+    const int previous = _maxInterpolationCount;
+    LimitToProvider();
+
+    if (_maxInterpolationCount != previous)
+        LOG_INFO("Nvngx FG provider limit changed max interpolations {} -> {}", previous, _maxInterpolationCount);
 }
 
 int DLSSG_Common::TargetCount() const
@@ -100,11 +139,16 @@ bool DLSSG_Common::SetOptions(bool gameMarkersReachStreamline, HWND window)
 {
     auto config = Config::Instance();
 
-    if (config->FGDLSSGInterpolationCount.value_or_default() > _maxInterpolationCount)
+    // Sent every frame, a provider limit that changed is in these options
+    FollowProvider();
+
+    // Only Streamline's own limit lowers the setting, TargetCount applies the provider's so the setting stays for a
+    // provider with more
+    if (config->FGDLSSGInterpolationCount.value_or_default() > _streamlineMaxInterpolationCount)
     {
-        config->FGDLSSGInterpolationCount = _maxInterpolationCount;
+        config->FGDLSSGInterpolationCount = _streamlineMaxInterpolationCount;
         LOG_WARN("Requested interpolation count is higher than max supported, setting to max: {}",
-                 _maxInterpolationCount);
+                 _streamlineMaxInterpolationCount);
     }
 
     const auto targetCount = _dynamic.Update(XeFG_DynamicMFG::DLSSGSettings(), TargetCount(), _framesToInterpolate,
@@ -113,9 +157,10 @@ bool DLSSG_Common::SetOptions(bool gameMarkersReachStreamline, HWND window)
     sl::DLSSGOptions options {};
     options.mode = sl::DLSSGMode::eOn;
     options.numFramesToGenerate = targetCount;
-    options.queueParallelismMode = sl::DLSSGQueueParallelismMode::eBlockPresentingClientQueue;
+    options.queueParallelismMode = _queueParallelism;
 
-    if (config->FGDLSSGForceDMFG.value_or_default())
+    // Under a provider limit below Streamline's max the limited count goes with eOn
+    if (config->FGDLSSGForceDMFG.value_or_default() && (_supportsDMFG || !_streamlineSupportsDMFG))
     {
         options.mode = sl::DLSSGMode::eDynamic;
         options.dynamicTargetFrameRate = config->FGDLSSGFramerateTargetDMFG.value_or_default();
@@ -127,10 +172,19 @@ bool DLSSG_Common::SetOptions(bool gameMarkersReachStreamline, HWND window)
     {
         LOG_ERROR("Couldn't set DLSSG options, error: {}", magic_enum::enum_name(dlssgSetOptionsResult));
     }
-    else if (_framesToInterpolate != targetCount)
+    else
     {
-        LOG_INFO("Interpolation count changed {} -> {}", _framesToInterpolate, targetCount);
-        _framesToInterpolate = targetCount;
+        if (_framesToInterpolate != targetCount)
+        {
+            LOG_INFO("Interpolation count changed {} -> {}", _framesToInterpolate, targetCount);
+            _framesToInterpolate = targetCount;
+        }
+
+        if (_appliedQueueParallelism != _queueParallelism)
+        {
+            LOG_INFO("DLSSG queue parallelism mode: {}", magic_enum::enum_name(_queueParallelism));
+            _appliedQueueParallelism = _queueParallelism;
+        }
     }
 
     sl::ReflexOptions reflexConst = {};
@@ -192,6 +246,13 @@ bool DLSSG_Common::SetConstants(int fIndex, uint32_t frameId, uint32_t mvWidth, 
         memcpy(&constData.prevClipToClip, &temp, sizeof(sl::float4x4));
     }
 
+    // The input's camera motion, in place of a camera standing still
+    if (_cameraMotionKnown[fIndex])
+    {
+        memcpy(&constData.clipToPrevClip, _clipToPrevClip[fIndex], sizeof(sl::float4x4));
+        memcpy(&constData.prevClipToClip, _prevClipToClip[fIndex], sizeof(sl::float4x4));
+    }
+
     {
         XMMATRIX cameraViewToClip {};
         XMMATRIX clipToCameraView {};
@@ -225,6 +286,22 @@ bool DLSSG_Common::SetConstants(int fIndex, uint32_t frameId, uint32_t mvWidth, 
         memcpy(&constData.cameraViewToClip, &temp, sizeof(sl::float4x4));
         XMStoreFloat4x4(&temp, clipToCameraView);
         memcpy(&constData.clipToCameraView, &temp, sizeof(sl::float4x4));
+    }
+
+    // The input's own projection. Without a camera position the basis follows its handedness: w = +z looks down +z.
+    if (_projectionKnown[fIndex])
+    {
+        memcpy(&constData.cameraViewToClip, _viewToClip[fIndex], sizeof(sl::float4x4));
+        memcpy(&constData.clipToCameraView, _clipToView[fIndex], sizeof(sl::float4x4));
+
+        if (_cameraPosition[fIndex][0] == 0.0f && _cameraPosition[fIndex][1] == 0.0f &&
+            _cameraPosition[fIndex][2] == 0.0f)
+        {
+            const float forward = _viewToClip[fIndex][11] < 0.0f ? -1.0f : 1.0f;
+            constData.cameraRight = { 1.0f, 0.0f, 0.0f };
+            constData.cameraUp = { 0.0f, 1.0f, 0.0f };
+            constData.cameraFwd = { 0.0f, 0.0f, forward };
+        }
     }
 
     constData.cameraAspectRatio = _cameraAspectRatio[fIndex];
