@@ -554,6 +554,7 @@ const std::vector<GameConfig> gameConfigs = {
         .exes = { "dead space.exe" },
         .defaults = { DxgiSpoofing = false, WithXeFG(OverrideVsync = true), WithXeFG(FGXeFGForceBorderless = true),
                       FGSkipResizeBuffers = false },
+        .quirks = { ReleaseDlssMemoryWithFeature },
     },
 
     // Metro Exodus Enhanced Edition

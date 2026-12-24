@@ -12,6 +12,7 @@
 #include <inputs/FG/Upscaler_Inputs_VkwDx12.h>
 #include "NVNGX_Parameter.h"
 #include "proxies/Nvngx_Proxy.h"
+#include "upscalers/UpscalerInstances.h"
 
 #include "upscalers/FeatureProvider_Vk.h"
 
@@ -929,6 +930,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_ReleaseFeature(NVSDK_NGX_Handle*
 
     if (auto deviceContext = VkContexts[handleId].feature.get(); deviceContext)
     {
+        UpscalerInstances::Remove(deviceContext);
+
         if (deviceContext == State::Instance().currentFeature)
             State::Instance().currentFeature = nullptr;
 
@@ -1081,6 +1084,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
 
     if (upscaleResult)
     {
+        UpscalerInstances::Evaluated(handleId, deviceContext);
         UpscalerInputsVk::UpscaleEnd(InCmdList, output);
         UpscalerInputsVkwDx12::UpscaleEnd(InCmdList, output);
     }
@@ -1121,6 +1125,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_Shutdown(void)
     vkDevice = nullptr;
 
     State::Instance().currentFeature = nullptr;
+    UpscalerInstances::Clear();
 
     if (Config::Instance()->DLSSEnabled.value_or_default() && NVNGXProxy::IsVulkanInited() &&
         NVNGXProxy::VULKAN_Shutdown() != nullptr)
@@ -1169,6 +1174,10 @@ void NVNGXVkDeviceDestroyed(VkDevice device)
 {
     if (vkDevice == device)
         _vkDeviceDestroyed = true;
+
+    // Games can destroy the device without releasing its features, their timestamps can't be read anymore.
+    // The ones on other devices are added back on their next evaluate.
+    UpscalerInstances::Clear();
 
     Nvngx_FG::VkDeviceDestroyed(device);
 }
