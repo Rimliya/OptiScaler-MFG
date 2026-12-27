@@ -1,11 +1,17 @@
 # OptiScaler MFG
 
-Rimliya 维护的 Windows x64 MFG 定制版，基于 [OptiScaler](https://github.com/optiscaler/OptiScaler)，集成 [dashdogy 的 MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker)。默认通过 DLSS-G 接口运行 XeMFG，支持动态 2×–4× 和目标限帧。可选择 NVIDIA 原生 DLSS-G。Scene Feed 插件输入默认关闭。
+这是由 Rimliya 维护的 Windows x64 帧生成定制版，基于 [OptiScaler](https://github.com/optiscaler/OptiScaler) 和 [dashdogy 的 MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker)。支持通过 DLSS-G 接口运行 XeMFG，保留动态 2×–4×、目标限帧和独立的 DLSS 超分设置。
 
-- [下载最新完整安装包](https://github.com/Rimliya/OptiScaler-MFG/releases/latest) · 选择 `user-signed.zip`。已有安装升级时请同时更新宿主和 `MFGUnlocker.asi`。
-- [20261222 + MFG-Unlocker 1.8.1 发行版](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261222-mfg.1) · [源码恢复、移植与验证报告](docs/reports/OptiScaler-20261222-MFG-port-and-validation.md)。发行包保留原签名文件，源码标签指向复编核对过的恢复提交。
-- 历史报告 · [20261221 + 1.8.0](docs/reports/OptiScaler-20261221-MFG-port-and-validation.md) · [20261209 + 1.7.3](docs/reports/OptiScaler-20261209-MFG-port-and-validation.md)
-- [从源码编译及合入上游更新](BUILD-MFG.md) · [全部发行版本](https://github.com/Rimliya/OptiScaler-MFG/releases)
+## [Nightly 20261227 + MFG-Unlocker 1.8.2](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261227-mfg.1)
+
+**[下载完整签名包 · Windows x64](https://github.com/Rimliya/OptiScaler-MFG/releases/download/nightly-20261227-mfg.1/OptiScaler-20261227-MFG-1.8.2-win-x64-user-signed.zip)** · [SHA-256](https://github.com/Rimliya/OptiScaler-MFG/releases/download/nightly-20261227-mfg.1/OptiScaler-20261227-MFG-1.8.2-win-x64-user-signed.sha256.txt) · [移植与验证报告](docs/reports/OptiScaler-20261227-MFG-port-and-validation.md) · [构建与后续合并](BUILD-MFG.md)
+
+- **首次安装**请解压完整 ZIP 并阅读 `安装说明.txt`。仅在允许第三方插件的环境使用。宿主和插件由维护者使用自签名证书签名，带 DigiCert 时间戳。Windows 默认不信任该根证书。
+- **已有安装**请先退出游戏并备份配置。保留原代理文件名，同时更新 [OptiScaler.dll](https://github.com/Rimliya/OptiScaler-MFG/releases/download/nightly-20261227-mfg.1/OptiScaler.dll) 和 [OptiScaler\plugins\MFGUnlocker.asi](https://github.com/Rimliya/OptiScaler-MFG/releases/download/nightly-20261227-mfg.1/MFGUnlocker.asi)。完整包已含 Streamline 与 XeSS 运行库。
+- **默认路径**为 `OptiFG (Upscaler) → DLSSG → MFGUnlocker`，实际由 XeMFG 插帧。Dynamic MFG 默认开启，4× 是上限。需要限帧时指定 Target FPS 并勾选 Use as FPS limit。选择 `None (Real DLSSG)` 时使用 NVIDIA 原生路径，可用倍率受显卡、驱动和游戏限制。
+- **实时切换**为 1.8.2 新增的可选功能。维护版默认 `[FrameGen] LiveSwitching=false`，Scene Feed 也默认关闭。切换限制和测试范围见[发行说明](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261227-mfg.1)。
+
+[全部版本](https://github.com/Rimliya/OptiScaler-MFG/releases) · 历史报告 [1222 / 1.8.1](docs/reports/OptiScaler-20261222-MFG-port-and-validation.md) · [1221 / 1.8.0](docs/reports/OptiScaler-20261221-MFG-port-and-validation.md) · [1209 / 1.7.3](docs/reports/OptiScaler-20261209-MFG-port-and-validation.md)
 
 ## 上游 OptiScaler 项目说明
 
