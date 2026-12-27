@@ -1157,6 +1157,9 @@
     <ClInclude Include="framegen\nvngx\IFGNvngx.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="framegen\nvngx\XeMfgMotion_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="framegen\nvngx\Nvngx_Custom.h">
       <Filter>Header Files</Filter>
     </ClInclude>

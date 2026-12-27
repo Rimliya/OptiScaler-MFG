@@ -432,6 +432,7 @@ class Config
 
     // Nukems
     CustomOptional<bool> NvngxFGMakeDepthCopy { false };
+    CustomOptional<bool> XeMFGResampleMotion { false };
 
     // Libraries
     CustomOptional<std::wstring, NoDefault> MainDllPath;

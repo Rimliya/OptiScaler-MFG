@@ -14,6 +14,8 @@
 #include "Nvngx_Native.h"
 #include "NvngxVkLayouts.h"
 #include "NvngxReprojection_Dx12.h"
+#include "XeMfgMotion_Dx12.h"
+#include <misc/DeferredRelease.h>
 #include <framegen/overlap/FGOverlapCore_Dx12.h>
 #include <framegen/overlap/FGOverlapPacer.h>
 #include <shaders/hud_copy/HudCopy_Dx12.h>
@@ -167,6 +169,9 @@ struct ProxyHandle
     // Vulkan: vkInputLayout() of the provider the handle ran on when the current frame set began (its evaluate with
     // DLSSG.MultiFrameIndex 1). Callers prepared the inputs of the whole set for that provider.
     std::atomic_int setInputLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+    XeMfgMotion::Adapter xeMotion { [](std::shared_ptr<void> objects)
+                                    { DeferredRelease::Enqueue([hold = std::move(objects)]() {}); } };
 
     // Shared for evaluates, exclusive for release and switch. FFX is not mutex'ed and relies on it.
     std::shared_mutex handleMutex {};
@@ -1246,6 +1251,7 @@ bool SwitchHandle(const CommandContext& context, ProxyHandle* handle, uint32_t f
         std::unique_lock handleLock(handle->handleMutex);
         std::scoped_lock lock(handlesMutex);
 
+        handle->xeMotion.Reset();
         oldNativeHandle = handle->nativeHandle;
         handle->entry = active;
         handle->nativeHandle = newNativeHandle;
@@ -2374,7 +2380,26 @@ NVSDK_NGX_Result Nvngx_FG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCm
 
     // LOG_TRACE("Handle received from the game: {:X}", (uint64_t) InFeatureHandle);
 
-    auto result = entry->provider->D3D12_EvaluateFeature(InCmdList, handle->nativeHandle, InParameters, InCallback);
+    const auto evaluate = [&](NVSDK_NGX_Parameter* inputs)
+    { return entry->provider->D3D12_EvaluateFeature(InCmdList, handle->nativeHandle, inputs, InCallback); };
+
+    NVSDK_NGX_Result result;
+    if (entry->type == FGNvngxReplacement::Custom && _stricmp(entry->customName.c_str(), "MFGUnlocker") == 0 &&
+        Config::Instance()->XeMFGResampleMotion.value_or_default())
+    {
+        const auto report = [](const XeMfgMotion::Plan& p, DXGI_FORMAT format, const char* reason)
+        {
+            if (reason)
+                LOG_WARN("XeMFG motion skipped: {}, format {}, motion {}x{}, depth {}x{}", reason, (UINT) format,
+                         p.source.width, p.source.height, p.target.width, p.target.height);
+            else
+                LOG_INFO("XeMFG motion {}x{} -> {}x{}, format {}, NGX scale ({}, {})", p.source.width, p.source.height,
+                         p.target.width, p.target.height, (UINT) format, p.scaleX, p.scaleY);
+        };
+        result = handle->xeMotion.Run(InCmdList, InParameters, evaluate, report);
+    }
+    else
+        result = evaluate(InParameters);
     overlap.Done(true, NVSDK_NGX_SUCCEED(result));
     reprojection.Done(true, NVSDK_NGX_SUCCEED(result));
 
