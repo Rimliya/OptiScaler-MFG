@@ -1,8 +1,8 @@
 # Windows x64 MFG 构建与维护
 
-[20261227 + MFG-Unlocker 1.8.2 发行包](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261227-mfg.1) · [移植与验证报告](docs/reports/OptiScaler-20261227-MFG-port-and-validation.md) · [历史版本](https://github.com/Rimliya/OptiScaler-MFG/releases)
+[20261227 + MFG-Unlocker 1.8.2 R2 发行包](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261227-mfg.2) · [移植与验证报告](docs/reports/OptiScaler-20261227-MFG-R2-port-and-validation.md) · [历史版本](https://github.com/Rimliya/OptiScaler-MFG/releases)
 
-发行标签 `nightly-20261227-mfg.1` 指向实际编译签名版宿主的源码提交 [a9d2904a](https://github.com/Rimliya/OptiScaler-MFG/commit/a9d2904a7c808c409fbde622fea83477834569ee)。仓库 `main` 上的 README、构建说明及验证报告在构建后更新。若需核对 1222 的历史构建和恢复提交，请参阅 [1222 验证报告](docs/reports/OptiScaler-20261222-MFG-port-and-validation.md)。
+发行标签 `nightly-20261227-mfg.2` 指向实际编译签名版宿主的源码提交 [6cc17131](https://github.com/Rimliya/OptiScaler-MFG/commit/6cc171311d253df57124fbe8ef39c8f7daa7aa04)。仓库 `main` 上的 README、构建说明及验证报告在构建后更新。若需核对 1222 的历史构建和恢复提交，请参阅 [1222 验证报告](docs/reports/OptiScaler-20261222-MFG-port-and-validation.md)。
 
 ## 从空目录构建
 
@@ -11,13 +11,13 @@
 ~~~powershell
 git clone --recurse-submodules --shallow-submodules https://github.com/Rimliya/OptiScaler-MFG.git
 Set-Location OptiScaler-MFG
-git switch --detach nightly-20261227-mfg.1
+git switch --detach nightly-20261227-mfg.2
 git submodule update --init --recursive --depth 1
 git submodule status --recursive
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build-mfg-release.ps1
 ~~~
 
-核对 `git rev-parse HEAD` 为 `a9d2904a7c808c409fbde622fea83477834569ee`，九个子模块的状态前缀都应为空格。若只需要编译维护分支，保留 `main` 即可。GitHub 的自动源码压缩包没有展开子模块，请使用 Git 克隆。
+核对 `git rev-parse HEAD` 为 `6cc171311d253df57124fbe8ef39c8f7daa7aa04`，九个子模块的状态前缀都应为空格。若只需要编译维护分支，保留 `main` 即可。GitHub 的自动源码压缩包没有展开子模块，请使用 Git 克隆。
 
 脚本通过原解决方案构建 `x64\Release\OptiScaler.dll`，跳过项目的分发复制步骤。编译时间和提交会写入版本资源，自行编译的宿主不带发行签名，文件哈希会不同。脚本不编译外部 MFG 插件。若需构建更早的 1209 标签，先在 `main` 将脚本复制到仓库外，切换旧标签并更新子模块，再给脚本传入 `-SourceDir .`。
 
@@ -28,6 +28,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build-mfg-release.ps
 - 发行包的 INI 在仓库预设上调整了三项菜单设置，即 `UseHQFont=true`、`FontSize=15.0` 和 `Theme=dark`。`TTFFontPath=auto` 使用项目内置字体，如需外置字体，可自行指定本机 TTF 文件。发行包不包含苹方文件。
 - 预设使用 `Upscaler → DLSSG → MFGUnlocker`。Scene Feed 默认关闭。需要时在 **Frame Gen → FG Input** 选 **Plugin (MFGUnlocker)**，保存并重启。DLSSG 的 **Dynamic MFG** 默认开启，**Use as FPS limit** 默认关闭。维护版在 `[FrameGen]` 中设置 `LiveSwitching=false`。需要实时切换时可设为 true 并重启，实际可选组合受图形 API 和输入路径限制。
 - Release 的 `.sha256.txt` 列出安装包、独立 DLL、独立 ASI 和 XESS 运行库包。可用 `Get-FileHash -Algorithm SHA256` 核对。宿主和插件使用同一张自签证书，带 DigiCert 时间戳。Windows 默认不信任该自签根，安装过程不会导入证书。
+
+## 重采样与复测
+
+R2 在 D3D12 的 MFGUnlocker 调用前按深度尺寸重采样运动矢量。`[NvngxFG] XeMFGResampleMotion=auto` 默认关闭。也可在 **Frame Gen → XeMFG Motion Resampling** 切换，再点 **Save Settings**。插件、倍率控制器、FPS 限制、DLSS 超分和原生 DLSS-G 路径沿用 [1227 首版](docs/reports/OptiScaler-20261227-MFG-port-and-validation.md)。
+
+使用 NVIDIA RTX 显卡和独立解压的参考包。标签内的验证脚本以 [1227 首版](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261227-mfg.1) 为参考，维护分支的脚本同时兼容 R2 已带开关的 INI。`-HostDll` 可指向签名版 DLL，省略时测试本地编译结果。每次指定新的输出目录，脚本只在其中创建测试副本。详见[测试内容和限制](tools/xemfg-motion/README.md)。
+
+~~~powershell
+pwsh -NoProfile -File .\tools\xemfg-motion\validate.ps1 -Package ..\OptiScaler-1227 -Output ..\motion-results
+~~~
 
 ## 合入后续更新
 

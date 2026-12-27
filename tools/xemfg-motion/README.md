@@ -35,7 +35,8 @@ This is the resampler's state. Use separate frame-generation and presentation co
 ## Reproduction
 
 Use a new Windows PowerShell or PowerShell 7 session in the repository root with the nine Git submodules initialized.
-Use the signed [1227 reference package](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261227-mfg.1)
+Use the signed [1227 R2 package](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261227-mfg.2)
+or the [original 1227 package](https://github.com/Rimliya/OptiScaler-MFG/releases/tag/nightly-20261227-mfg.1)
 unpacked into a separate directory, an NVIDIA RTX GPU and the v145 build tools. Run the following with your own paths.
 The supplied script only uses synthetic textures and the copy of the reference runtime inside the output folder.
 

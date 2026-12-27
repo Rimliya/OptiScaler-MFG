@@ -37,6 +37,9 @@ Copy-Item -LiteralPath "$run\OptiScaler\streamline\nvngx_dlss.dll" -Destination 
 Copy-Item -LiteralPath $HostDll -Destination "$run\OptiScaler.dll"
 Copy-Item -LiteralPath $exe -Destination $run
 $ini = [IO.File]::ReadAllText("$Package\OptiScaler.ini")
+if ($ini -notmatch '(?m)^XeMFGResampleMotion=') {
+    $ini = $ini -replace '(?m)^MakeDepthCopy=',("XeMFGResampleMotion=auto"+[Environment]::NewLine+'MakeDepthCopy=')
+}
 foreach ($key in @('Dx12Upscaler=dlss','FGInput=NvngxFG','FGOutput=auto','FGNvngxReplacement=MFGUnlocker',
                    'CheckForUpdate=false','LogToFile=true','LogLevel=1','OverlayMenu=false','MakeDepthCopy=false')) {
     $name = ($key -split '=')[0]
@@ -49,7 +52,7 @@ try {
     foreach ($mode in 'off','off-ultra','quality','ultra','normalized','matched','switch','off-dlss','dlss') {
         $enable = !$mode.StartsWith('off')
         $frames = if (!$enable) {3} elseif ($mode -eq 'dlss') {600} else {9}
-        $text = $ini -replace '(?m)^MakeDepthCopy=false',("MakeDepthCopy=false"+[Environment]::NewLine+'XeMFGResampleMotion='+$enable.ToString().ToLowerInvariant())
+        $text = $ini -replace '(?m)^XeMFGResampleMotion=[^\r\n]*',('XeMFGResampleMotion='+$enable.ToString().ToLowerInvariant())
         [IO.File]::WriteAllText("$run\OptiScaler.ini",$text,[Text.UTF8Encoding]::new($false))
         $logs = (New-Item -ItemType Directory -Path "$root\$mode").FullName
         & "$run\XeMotionProbe.exe" $mode $frames *> "$logs\probe.log"
