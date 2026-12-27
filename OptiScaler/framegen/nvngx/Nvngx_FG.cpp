@@ -1937,6 +1937,22 @@ std::string Nvngx_FG::ActiveCustomName()
     return activeCustomName;
 }
 
+XeMfgMotion::Status Nvngx_FG::MotionResamplingStatus()
+{
+    const auto* active = ActiveEntry();
+    XeMfgMotion::Status latest;
+    std::scoped_lock lock(handlesMutex);
+    for (const auto* handle : liveHandles)
+    {
+        if (handle->api != API::DX12 || handle->entry != active)
+            continue;
+        const auto sample = handle->xeMotion.Latest();
+        if (sample.updated > latest.updated)
+            latest = sample;
+    }
+    return latest.Current(XeMfgMotion::Status::Clock::now());
+}
+
 bool Nvngx_FG::RoutesFrameGeneration(API api)
 {
     auto entry = ActiveEntry();
@@ -2384,8 +2400,7 @@ NVSDK_NGX_Result Nvngx_FG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCm
     { return entry->provider->D3D12_EvaluateFeature(InCmdList, handle->nativeHandle, inputs, InCallback); };
 
     NVSDK_NGX_Result result;
-    if (entry->type == FGNvngxReplacement::Custom && _stricmp(entry->customName.c_str(), "MFGUnlocker") == 0 &&
-        Config::Instance()->XeMFGResampleMotion.value_or_default())
+    if (entry->type == FGNvngxReplacement::Custom && _stricmp(entry->customName.c_str(), "MFGUnlocker") == 0)
     {
         const auto report = [](const XeMfgMotion::Plan& p, DXGI_FORMAT format, const char* reason)
         {
@@ -2396,7 +2411,8 @@ NVSDK_NGX_Result Nvngx_FG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCm
                 LOG_INFO("XeMFG motion {}x{} -> {}x{}, format {}, NGX scale ({}, {})", p.source.width, p.source.height,
                          p.target.width, p.target.height, (UINT) format, p.scaleX, p.scaleY);
         };
-        result = handle->xeMotion.Run(InCmdList, InParameters, evaluate, report);
+        const bool enabled = Config::Instance()->XeMFGResampleMotion.load().value_or(false);
+        result = handle->xeMotion.Run(InCmdList, InParameters, evaluate, report, enabled);
     }
     else
         result = evaluate(InParameters);

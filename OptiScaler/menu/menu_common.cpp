@@ -4971,6 +4971,61 @@ static void RenderFGOverlap(State& state, Config* config, float menuResScale)
     ImGui::Spacing();
 }
 
+static void RenderXeMfgMotion(Config* config)
+{
+    bool enabled = config->XeMFGResampleMotion.load().value_or(false);
+    if (ImGui::Checkbox("XeMFG Motion Resampling", &enabled))
+        config->XeMFGResampleMotion.store(enabled);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Matches full-resolution motion vectors to lower-resolution depth for XeMFG.\n"
+                          "Leaves DLSS quality unchanged. Applies on the next base frame.\n"
+                          "Use Save Settings to keep this choice.");
+    if (!enabled)
+        return;
+
+    const auto status = Nvngx_FG::MotionResamplingStatus();
+    auto color = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+    std::string text;
+    switch (status.phase)
+    {
+    case XeMfgMotion::Phase::Active:
+        color = StatusOk();
+        text = StrFmt("Active  %ux%u -> %ux%u", status.sourceWidth, status.sourceHeight, status.targetWidth,
+                      status.targetHeight);
+        break;
+    case XeMfgMotion::Phase::Matched:
+        text = StrFmt("Not needed  %ux%u", status.sourceWidth, status.sourceHeight);
+        break;
+    case XeMfgMotion::Phase::Skipped:
+        color = StatusWarn();
+        text = StrFmt("Skipped  %s", status.reason);
+        break;
+    case XeMfgMotion::Phase::Failed:
+        color = StatusError();
+        text = "XeMFG evaluation failed";
+        break;
+    case XeMfgMotion::Phase::Paused:
+        text = "Frame generation paused";
+        break;
+    case XeMfgMotion::Phase::Waiting:
+        text = "Waiting for XeMFG frames";
+        break;
+    }
+
+    const float needed =
+        ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(text.c_str()).x;
+    const bool sameLine = needed <= ImGui::GetContentRegionAvail().x;
+    if (sameLine)
+        ImGui::SameLine();
+    else
+        ImGui::Indent();
+    ImGui::PushStyleColor(ImGuiCol_Text, color);
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+    if (!sameLine)
+        ImGui::Unindent();
+}
+
 void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 {
     auto& state = ctx.state;
@@ -5528,6 +5583,11 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     {
         RenderFGStatus(state, config);
     }
+
+    if ((state.api == API::DX12 || state.swapchainApi == API::DX12) &&
+        state.ShownFgNvngx() == FGNvngxReplacement::Custom &&
+        _stricmp(ActiveNvngxCustomName(state).c_str(), "MFGUnlocker") == 0)
+        RenderXeMfgMotion(config);
 
     // XeFG input to XeFG output: the game's own XeFG, like Override DLSSG Ratio
     if (XeFGInputs::Passthrough() && XeFGInputs::MaxInterpolations() >= 1)

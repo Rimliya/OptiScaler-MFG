@@ -3,6 +3,7 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 #include <nvsdk_ngx.h>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -10,6 +11,7 @@
 #include <utility>
 
 #include "../../shaders/xemfg_motion/XeMfgMotion_Shader.h"
+#include "XeMfgMotionStatus.h"
 
 namespace XeMfgMotion
 {
@@ -270,6 +272,8 @@ class Adapter
 {
     void (*defer)(std::shared_ptr<void>);
     std::mutex mutex;
+    std::atomic<Status> latest {};
+    bool enabledForBatch = false;
     std::shared_ptr<Pipeline> pipeline;
     std::shared_ptr<Images> images;
     UINT lastIndex = 0, lastCount = 0;
@@ -305,6 +309,9 @@ class Adapter
     explicit Adapter(void (*retire)(std::shared_ptr<void>)) : defer(retire) {}
     ~Adapter() { Reset(); }
 
+    // The menu must not wait for a provider call while holding the live handle registry lock.
+    Status Latest() const { return latest.load(std::memory_order_relaxed); }
+
     // Called with the feature locked exclusively, or by Ensure under the adapter lock.
     void Reset()
     {
@@ -316,23 +323,47 @@ class Adapter
         previous = {};
         announcements = 0;
         loggedSkip = false;
+        latest.store({}, std::memory_order_relaxed);
     }
 
     template <class Evaluate, class OnChange>
     NVSDK_NGX_Result Run(ID3D12GraphicsCommandList* list, NVSDK_NGX_Parameter* parameters, Evaluate evaluate,
-                         OnChange changed)
+                         OnChange changed, bool enabled = true)
     {
-        std::scoped_lock lock(mutex);
-        auto original = [&]()
+        std::unique_lock lock(mutex);
+        const auto index = parameters ? Read<UINT>(parameters, "DLSSG.MultiFrameIndex", 1) : 1;
+        // A menu click between two generated frames must not change their input texture.
+        if (index == 1 && enabledForBatch != enabled)
         {
-            lastIndex = 0;
+            if (!enabled)
+                Reset();
+            enabledForBatch = enabled;
+        }
+        if (!enabledForBatch)
+        {
+            lock.unlock();
             return evaluate(parameters);
-        };
-        if (!list || !parameters || !Read<int>(parameters, "DLSSG.EnableInterp", 1) ||
-            (list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT && list->GetType() != D3D12_COMMAND_LIST_TYPE_COMPUTE))
-            return original();
+        }
 
         Plan p;
+        auto publish = [&](Phase phase, const char* reason = nullptr)
+        {
+            latest.store({ Status::Clock::now(), phase, p.source.width, p.source.height, p.target.width,
+                           p.target.height, reason },
+                         std::memory_order_relaxed);
+        };
+        auto original = [&](Phase phase, const char* reason = nullptr)
+        {
+            lastIndex = 0;
+            publish(phase, reason);
+            return evaluate(parameters);
+        };
+        if (!list || !parameters ||
+            (list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT && list->GetType() != D3D12_COMMAND_LIST_TYPE_COMPUTE))
+            return original(Phase::Skipped, "missing inputs or invalid command list");
+        if (!Read<int>(parameters, "DLSSG.EnableInterp", 1))
+            return original(Phase::Paused);
+
         p.source = { Read<UINT>(parameters, "DLSSG.MVecsSubrectBaseX"),
                      Read<UINT>(parameters, "DLSSG.MVecsSubrectBaseY"),
                      Read<UINT>(parameters, "DLSSG.MVecsSubrectWidth"),
@@ -341,14 +372,18 @@ class Adapter
                      Read<UINT>(parameters, "DLSSG.DepthSubrectBaseY"),
                      Read<UINT>(parameters, "DLSSG.DepthSubrectWidth"),
                      Read<UINT>(parameters, "DLSSG.DepthSubrectHeight") };
-        if (p.source.width <= p.target.width || p.source.height <= p.target.height)
-            return original();
+        if (!p.source.width || !p.source.height || !p.target.width || !p.target.height)
+            return original(Phase::Skipped, "missing input dimensions");
 
         auto* motion = Resource(parameters, "DLSSG.MVecs");
         auto* depth = Resource(parameters, "DLSSG.Depth");
         auto* backbuffer = Resource(parameters, "DLSSG.Backbuffer");
         if (!motion || !depth || !backbuffer)
-            return original();
+            return original(Phase::Skipped, "missing texture");
+        if (p.source.width == p.target.width && p.source.height == p.target.height)
+            return original(Phase::Matched);
+        if (p.source.width <= p.target.width || p.source.height <= p.target.height)
+            return original(Phase::Skipped, "motion is not larger than depth");
         const auto output = backbuffer->GetDesc();
         const auto input = motion->GetDesc();
         auto skip = [&](const char* reason)
@@ -358,7 +393,7 @@ class Adapter
                 loggedSkip = true;
                 changed(p, input.Format, reason);
             }
-            return original();
+            return original(Phase::Skipped, reason);
         };
         if (!p.Select(input, depth->GetDesc(), UINT(output.Width), output.Height,
                       Read<float>(parameters, "DLSSG.MvecScaleX", 1.0f),
@@ -374,7 +409,6 @@ class Adapter
 
         // Like the plugin's NewBatch: later interpolations consume the same captured frame. A
         // skipped index, a restart or a new set of input sizes must still have a valid first copy.
-        const auto index = Read<UINT>(parameters, "DLSSG.MultiFrameIndex", 1);
         const auto count = Read<UINT>(parameters, "DLSSG.MultiFrameCount", 1);
         const bool resized = previous.target.width != p.target.width || previous.target.height != p.target.height ||
                              previous.source.width != p.source.width || previous.source.height != p.source.height ||
@@ -394,6 +428,7 @@ class Adapter
         previous = p;
         lastCount = count;
         lastIndex = NVSDK_NGX_SUCCEED(result) ? index : 0;
+        publish(NVSDK_NGX_SUCCEED(result) ? Phase::Active : Phase::Failed);
         return result;
     }
 };

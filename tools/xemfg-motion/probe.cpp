@@ -283,11 +283,32 @@ void CheckCopy(GPU& gpu, Adapter& adapter, DXGI_FORMAT format, Rect m, Rect d, U
                 }
                 return NVSDK_NGX_Result_Success;
             },
-            [](const Plan&, DXGI_FORMAT, const char* reason) { CHECK(!reason); });
+            // Switching off after subframe 1 must leave this entire batch adapted.
+            [](const Plan&, DXGI_FORMAT, const char* reason) { CHECK(!reason); }, i == 1);
         CHECK((i == 3 ? NVSDK_NGX_Result_Fail : NVSDK_NGX_Result_Success) == result);
+        const auto s = adapter.Latest();
+        CHECK(s.phase == (i == 3 ? Phase::Failed : Phase::Active));
+        CHECK(s.sourceWidth == m.width && s.sourceHeight == m.height && s.targetWidth == d.width &&
+              s.targetHeight == d.height);
+        CHECK(s.Current(s.updated + std::chrono::milliseconds(499)).phase == s.phase);
+        CHECK(s.Current(s.updated + std::chrono::milliseconds(500)).phase == Phase::Waiting);
         CHECK(snapshot == t.values);
     }
     CHECK(validCalls == 3 && read);
+    // The next base frame takes the new setting. Re-enabling in the middle must also wait.
+    for (UINT i = 1; i <= 3; ++i)
+    {
+        t.Set("DLSSG.MultiFrameIndex", i);
+        adapter.Run(
+            gpu.list.Get(), &t,
+            [&](NVSDK_NGX_Parameter* view)
+            {
+                CHECK(view == &t);
+                return NVSDK_NGX_Result_Success;
+            },
+            [](const Plan&, DXGI_FORMAT, const char*) { CHECK(false); }, i != 1);
+        CHECK(adapter.Latest().phase == Phase::Waiting);
+    }
     gpu.Submit();
     retired.clear();
     uint64_t samples = 0, errors = 0;
@@ -317,7 +338,7 @@ void CheckBypass(GPU& gpu, Adapter& adapter)
     auto motion = gpu.Texture(1512, 840, DXGI_FORMAT_R16G16_TYPELESS);
     Table t;
     SetInputs(t, back.Get(), depth.Get(), { 0, 0, 1512, 840 }, motion.Get(), { 0, 0, 1512, 840 }, 1512, 840);
-    auto bypass = [&]()
+    auto bypass = [&](Phase expected = Phase::Skipped)
     {
         auto snapshot = t.values;
         const auto result = adapter.Run(
@@ -329,14 +350,16 @@ void CheckBypass(GPU& gpu, Adapter& adapter)
             },
             [](const Plan&, DXGI_FORMAT, const char* reason) { CHECK(reason); });
         CHECK(result == NVSDK_NGX_Result_Success && t.values == snapshot);
+        const auto status = adapter.Latest();
+        CHECK(status.phase == expected && (status.reason != nullptr) == (expected == Phase::Skipped));
     };
-    bypass();
+    bypass(Phase::Matched);
     auto full = gpu.Texture(2276, 1280, DXGI_FORMAT_R16G16_FLOAT);
     SetInputs(t, back.Get(), depth.Get(), { 0, 0, 1512, 840 }, full.Get(), { 0, 0, 2276, 1280 }, 1, 1);
     bypass(); // incompatible aspect ratio
     t.Set("DLSSG.DepthSubrectWidth", 1494u);
     t.Set("DLSSG.EnableInterp", 0);
-    bypass();
+    bypass(Phase::Paused);
     t.Set("DLSSG.EnableInterp", 1);
     t.Set("DLSSG.MVecsSubrectBaseX", 0xffffffffu);
     bypass();
@@ -370,9 +393,10 @@ void PixelTests(bool warp, bool compute)
     CheckCopy<uint64_t>(gpu, adapter, DXGI_FORMAT_R32G32_TYPELESS, { 9, 5, 1280, 720 }, { 3, 1, 853, 480 }, 3, -1280,
                         720);
     adapter.Reset();
+    CHECK(adapter.Latest().phase == Phase::Waiting);
     retired.clear();
     DX(gpu.device->GetDeviceRemovedReason());
-    printf("PIXEL_TEST_OK\n");
+    printf("Motion status, timeout and next-batch toggle OK\nPIXEL_TEST_OK\n");
 }
 
 void TimestampTests()

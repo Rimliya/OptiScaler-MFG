@@ -1,6 +1,6 @@
-# D3D12 XeMFG motion input experiment
+# D3D12 XeMFG motion resampling
 
-This is a local experiment for the OptiScaler 20261227 + MFG-Unlocker 1.8.2 host. The MFG plugin stays byte-identical.
+This option is part of the OptiScaler 20261227 R2 host. The MFG-Unlocker 1.8.2 plugin stays byte-identical.
 For D3D12 NGX frame generation calls to the MFGUnlocker provider, the setting `XeMFGResampleMotion=true` in
 `[NvngxFG]` enables an extra compute pass. The default is off. Vulkan, native DLSS-G and other providers keep their original paths.
 
@@ -18,6 +18,20 @@ command list, restores COPY_DEST and passes the converted texture in a temporary
 underlying provider, batches for a feature must execute in order. Resized resources go to the existing deferred
 release queue. The first conversion, size changes and the first skipped conversion are logged when logging is on.
 
+## In the overlay
+
+With MFGUnlocker active as a D3D12 DLSS-G provider, open **Frame Gen** and choose **XeMFG Motion Resampling**.
+Each feature takes the setting at the start of the next frame set, so a toggle never splits a set of generated frames.
+Use **Save Settings** to keep your choice. The option does not change DLSS quality, the multiplier or the FPS cap.
+
+- **Active** shows the motion input and depth target sizes after a successful call with the adapted texture.
+- **Not needed** indicates equal input dimensions. **Skipped** gives the reason for passing the original inputs.
+- **XeMFG evaluation failed** indicates that the provider rejected an adapted evaluation.
+- **Frame generation paused** reflects disabled interpolation. **Waiting for XeMFG frames** appears before the first
+  observation or after 500 ms without a new one. Releasing a feature drops its status.
+
+This is the resampler's state. Use separate frame-generation and presentation counters to check the actual multiplier.
+
 ## Reproduction
 
 Use a new Windows PowerShell or PowerShell 7 session in the repository root with the nine Git submodules initialized.
@@ -34,7 +48,8 @@ The validation script verifies the shader against the repository's bundled FXC, 
 the D3D12 NGX exports of the freshly built host. Use `-SdkRoot` if the Windows SDK headers and libraries are outside
 the build script's cache. `off`, `off-ultra` and `off-dlss` deliberately require the original mismatch and real-frame
 copies. The positive tests compare real D3D12 readbacks, check motion offsets, change sizes, pause and resume, cycle
-features, and verify that the final 600-frame case has both NVIDIA DLSS SR and Intel XeFG running. Multiplier inputs
+features, check the menu status and expiration, toggle mid-batch in both directions, and verify that the final
+600-frame case has both NVIDIA DLSS SR and Intel XeFG running. Multiplier inputs
 in this test are explicitly requested by the probe. No game, anti-cheat, swap chain pacing or visual acceptance
 test is implied. MFG-Unlocker does not support games with anti-cheat.
 

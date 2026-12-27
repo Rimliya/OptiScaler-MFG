@@ -5,6 +5,7 @@
 #include "proxies/Nvngx_Proxy.h"
 #include "proxies/Ntdll_Proxy.h"
 #include "IFGNvngx.h"
+#include "XeMfgMotionStatus.h"
 
 // Dispatcher between the NGX FrameGeneration entry points and the DLSSG providers: the replacements (Nukem's, DLSS
 // Enabler, FFX, custom ones) and NVIDIA's own DLSSG (Nvngx_Native).
@@ -76,6 +77,7 @@ class Nvngx_FG
     // Active provider, None for NVIDIA's DLSSG and when not managed. The name is the custom one's, empty otherwise.
     static FGNvngxReplacement ActiveType();
     static std::string ActiveCustomName();
+    static XeMfgMotion::Status MotionResamplingStatus();
 
     // Whether FrameGeneration CreateFeature of the API goes through here: managed, and the active provider is NVIDIA's
     // DLSSG or a replacement that runs on the API

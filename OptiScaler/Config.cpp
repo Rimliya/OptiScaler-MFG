@@ -463,7 +463,8 @@ bool Config::Reload(std::filesystem::path iniPath)
             else
                 NvngxFGMakeDepthCopy.set_from_config(readBool("NvngxFG", "MakeDepthCopy"));
 
-            XeMFGResampleMotion.set_from_config(readBool("NvngxFG", "XeMFGResampleMotion"));
+            if (!XeMFGResampleMotion.load().has_value())
+                XeMFGResampleMotion.store(readBool("NvngxFG", "XeMFGResampleMotion"));
             NvngxFGDispatchFlags.set_from_config(readUInt("NvngxFG", "DispatchFlags"));
             NvngxFGShowDebug.set_from_config(readBool("NvngxFG", "ShowDebug"));
             NvngxFGUpgradeSwapchain.set_from_config(readBool("NvngxFG", "UpgradeSwapchain"));
@@ -1835,8 +1836,7 @@ bool Config::SaveIni()
     {
         ini.SetValue("NvngxFG", "MakeDepthCopy",
                      GetBoolValue(Instance()->NvngxFGMakeDepthCopy.value_for_config()).c_str());
-        ini.SetValue("NvngxFG", "XeMFGResampleMotion",
-                     GetBoolValue(Instance()->XeMFGResampleMotion.value_for_config()).c_str());
+        ini.SetValue("NvngxFG", "XeMFGResampleMotion", GetBoolValue(Instance()->XeMFGResampleMotion.load()).c_str());
         ini.SetValue("NvngxFG", "DispatchFlags",
                      GetIntValue(Instance()->NvngxFGDispatchFlags.value_for_config(), true).c_str());
         ini.SetValue("NvngxFG", "ShowDebug", GetBoolValue(Instance()->NvngxFGShowDebug.value_for_config()).c_str());

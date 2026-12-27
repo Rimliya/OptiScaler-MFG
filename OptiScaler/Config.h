@@ -2,6 +2,7 @@
 #include "SysUtils.h"
 #include "State.h"
 
+#include <atomic>
 #include <optional>
 #include <filesystem>
 
@@ -432,7 +433,8 @@ class Config
 
     // Nukems
     CustomOptional<bool> NvngxFGMakeDepthCopy { false };
-    CustomOptional<bool> XeMFGResampleMotion { false };
+    // Written by the overlay, sampled by NGX at the start of a frame set. Empty means auto (off).
+    std::atomic<std::optional<bool>> XeMFGResampleMotion { std::nullopt };
 
     // Libraries
     CustomOptional<std::wstring, NoDefault> MainDllPath;
