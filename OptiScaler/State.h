@@ -356,6 +356,15 @@ class State
     bool dlssgGameDMFGSupported = false;
     sl::DLSSGMode dlssgLastSetMode = sl::DLSSGMode::eOff;
 
+    // The Nvngx replacement whose frames are shown. activeFgNvngx stays at the one that was started when a live switch
+    // goes to an output that makes its own frames.
+    FGNvngxReplacement ShownFgNvngx() const
+    {
+        const bool used = activeFgInput == FGInput::NvngxFG || activeFgOutput == FGOutput::DLSSG ||
+                          activeFgOutput == FGOutput::FlipMeter;
+        return used ? activeFgNvngx : FGNvngxReplacement::None;
+    }
+
     // The game's DLSSG frame count from its DLSSG evaluates. It stops calling them in menus and loading screens,
     // so the count expires instead of staying at the last value
     // ponytail: time based, a game below 2 FPS reads as FG off
@@ -461,7 +470,14 @@ class State
     double presentFrameTime = 0.0;
     // Time the game's last present to the FG swapchain took, with the FPS limiter's sleep (V-Sync, a full queue)
     double lastFGPresentMs = 0.0;
+    // For upscaleTimes and detailedGpuTimes, with FG they are updated on a different thread than the menu's
     std::mutex frameTimeMutex;
+
+    double LastUpscalerTime()
+    {
+        std::lock_guard lock(frameTimeMutex);
+        return upscaleTimes.empty() ? 0.0 : upscaleTimes.back();
+    }
 
     // Opti checking if everything is setup correctly on game launch
     // Takes effect up to the first time Opti can show anything on the screen

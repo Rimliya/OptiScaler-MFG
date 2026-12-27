@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "Logger.h"
 #include "resource.h"
+#include <framegen/live/LiveSwitch.h>
 #include "DllNames.h"
 #include "BuildInfo.h"
 #include "misc/GameConfigs.h"
@@ -1137,13 +1138,18 @@ static void CheckWorkingMode()
 
     if (d3d12AgilityModule == nullptr && State::Instance().gameQuirks & GameQuirk::LoadD3D12Manually)
     {
-        auto path = Util::ExePath().parent_path() / L"D3D12" / L"D3D12Core.dll";
-        d3d12AgilityModule = NtdllProxy::LoadLibraryExW_Ldr(path.c_str(), NULL, 0);
-
-        if (d3d12AgilityModule == nullptr && Config::Instance()->FsrAgilitySDKUpgrade.value_or_default())
+        // vkd3d-proton has its own d3d12core.dll next to the game or in system32. With Microsoft's in memory it would
+        // get that one by name and only find the one in system32 then.
+        if (!State::Instance().isRunningOnLinux)
         {
-            path = optiDllPath / L"D3D12_OptiScaler" / L"D3D12Core.dll";
+            auto path = Util::ExePath().parent_path() / L"D3D12" / L"D3D12Core.dll";
             d3d12AgilityModule = NtdllProxy::LoadLibraryExW_Ldr(path.c_str(), NULL, 0);
+
+            if (d3d12AgilityModule == nullptr && Config::Instance()->FsrAgilitySDKUpgrade.value_or_default())
+            {
+                path = optiDllPath / L"D3D12_OptiScaler" / L"D3D12Core.dll";
+                d3d12AgilityModule = NtdllProxy::LoadLibraryExW_Ldr(path.c_str(), NULL, 0);
+            }
         }
 
         if (d3d12AgilityModule == nullptr)
@@ -1875,6 +1881,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         State::Instance().activeFgNvngxCustom = State::Instance().fgNvngxCustom;
         State::Instance().activeFsrFgProvider = Config::Instance()->FSRFGProvider.value_or("");
 
+        // Before the outputs that stand in for none, a live switch picks those itself
+        LiveSwitch::Init();
+
         // The plugin FG input runs without frame generation too (its upscaler, as the standalone mod's FG off): with
         // no FG output its frames are presented through XeFG's swapchain with generation held off (Plugin_Inputs Apply)
         if (State::Instance().activeFgOutput == FGOutput::NoFG && State::Instance().activeFgInput == FGInput::Plugin)
@@ -1884,9 +1893,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             State::Instance().pluginWithoutFg = true;
         }
 
-        // Ensure valid FG configuration
+        // Ensure valid FG configuration. With live switching the input waits for an output.
         if (State::Instance().activeFgOutput == FGOutput::NoFG && State::Instance().activeFgInput != FGInput::NoFG &&
-            State::Instance().activeFgInput != FGInput::NvngxFG)
+            State::Instance().activeFgInput != FGInput::NvngxFG && !LiveSwitch::Enabled())
         {
             spdlog::warn("FG Input {} without an FG Output, using none",
                          magic_enum::enum_name(State::Instance().activeFgInput));

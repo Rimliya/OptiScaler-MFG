@@ -8,9 +8,11 @@
 #include <misc/DeferredRelease.h>
 #include <resource_tracking/ResTrack_dx12.h>
 
+#include <framegen/live/LiveSwitch.h>
 #include <magic_enum.hpp>
 
 #include <DirectXMath.h>
+#include <wrl/client.h>
 
 #include <atomic>
 
@@ -374,14 +376,10 @@ bool XeFG_Dx12::CreateSwapchainInternal(IDXGIFactory* factory, ID3D12CommandQueu
     LOG_DEBUG("Jittered Velocity: {}", Config::Instance()->FGXeFGJitteredMV.value_or_default());
     LOG_DEBUG("High Res MV: {}", Config::Instance()->FGXeFGHighResMV.value_or_default());
 
-    if (Config::Instance()->FGXeFGDepthInverted.value_or_default())
-        _constants.flags |= FG_Flags::InvertedDepth;
-
-    if (Config::Instance()->FGXeFGJitteredMV.value_or_default())
-        _constants.flags |= FG_Flags::JitteredMVs;
-
-    if (Config::Instance()->FGXeFGHighResMV.value_or_default())
-        _constants.flags |= FG_Flags::DisplayResolutionMVs;
+    // Set or cleared, an earlier swapchain of the session can have had others
+    _constants.flags.set(FG_Flags::InvertedDepth, Config::Instance()->FGXeFGDepthInverted.value_or_default());
+    _constants.flags.set(FG_Flags::JitteredMVs, Config::Instance()->FGXeFGJitteredMV.value_or_default());
+    _constants.flags.set(FG_Flags::DisplayResolutionMVs, Config::Instance()->FGXeFGHighResMV.value_or_default());
 
 #ifndef DONT_USE_XMX
     ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
@@ -416,6 +414,44 @@ bool XeFG_Dx12::CreateSwapchainInternal(IDXGIFactory* factory, ID3D12CommandQueu
     _hwnd = hwnd;
 
     return true;
+}
+
+// XeFG says "Failed to create heap" for a full graphics memory and for a driver that refuses the heap's priority
+static void LogMemoryState(IDXGIFactory* factory, ID3D12Device* device)
+{
+    if (factory == nullptr || device == nullptr)
+        return;
+
+    DXGI_QUERY_VIDEO_MEMORY_INFO memory {};
+    Microsoft::WRL::ComPtr<IDXGIFactory4> factory4;
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
+
+    if (SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&factory4))) &&
+        SUCCEEDED(factory4->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&adapter))))
+    {
+        adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory);
+    }
+
+    D3D12_HEAP_DESC desc {};
+    desc.SizeInBytes = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    desc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+
+    Microsoft::WRL::ComPtr<ID3D12Heap> heap;
+    Microsoft::WRL::ComPtr<ID3D12Device1> device1;
+    const auto heapResult = device->CreateHeap(&desc, IID_PPV_ARGS(&heap));
+    HRESULT priorityResult = E_NOTIMPL;
+
+    if (SUCCEEDED(heapResult) && SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&device1))))
+    {
+        ID3D12Pageable* object = heap.Get();
+        auto priority = D3D12_RESIDENCY_PRIORITY_HIGH;
+        priorityResult = device1->SetResidencyPriority(1, &object, &priority);
+    }
+
+    LOG_ERROR("Graphics memory: {} of {} MB used, a new heap: {:X}, its priority: {:X}, device: {:X}",
+              memory.CurrentUsage >> 20, memory.Budget >> 20, (UINT) heapResult, (UINT) priorityResult,
+              (UINT) device->GetDeviceRemovedReason());
 }
 
 bool XeFG_Dx12::CreateSwapchain1Internal(IDXGIFactory* factory, ID3D12CommandQueue* cmdQueue, HWND hwnd,
@@ -504,14 +540,10 @@ bool XeFG_Dx12::CreateSwapchain1Internal(IDXGIFactory* factory, ID3D12CommandQue
     LOG_DEBUG("Jittered Velocity: {}", Config::Instance()->FGXeFGJitteredMV.value_or_default());
     LOG_DEBUG("High Res MV: {}", Config::Instance()->FGXeFGHighResMV.value_or_default());
 
-    if (Config::Instance()->FGXeFGDepthInverted.value_or_default())
-        _constants.flags |= FG_Flags::InvertedDepth;
-
-    if (Config::Instance()->FGXeFGJitteredMV.value_or_default())
-        _constants.flags |= FG_Flags::JitteredMVs;
-
-    if (Config::Instance()->FGXeFGHighResMV.value_or_default())
-        _constants.flags |= FG_Flags::DisplayResolutionMVs;
+    // Set or cleared, an earlier swapchain of the session can have had others
+    _constants.flags.set(FG_Flags::InvertedDepth, Config::Instance()->FGXeFGDepthInverted.value_or_default());
+    _constants.flags.set(FG_Flags::JitteredMVs, Config::Instance()->FGXeFGJitteredMV.value_or_default());
+    _constants.flags.set(FG_Flags::DisplayResolutionMVs, Config::Instance()->FGXeFGHighResMV.value_or_default());
 
     xefg_swapchain_result_t result;
 
@@ -526,6 +558,7 @@ bool XeFG_Dx12::CreateSwapchain1Internal(IDXGIFactory* factory, ID3D12CommandQue
     if (result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
     {
         LOG_ERROR("D3D12InitFromSwapChainDesc error: {} ({})", magic_enum::enum_name(result), (UINT) result);
+        LogMemoryState(factory12, State::Instance().currentD3D12Device);
 
         // As in CreateSwapchainInternal, a context made by this call doesn't keep the window's swapchain
         if (freshContext)
@@ -582,6 +615,10 @@ void XeFG_Dx12::CreateContext(ID3D12Device* device, FG_Constants& fgConstants)
 
 void XeFG_Dx12::Activate()
 {
+    // A live switch is under way, the input starts it again after it
+    if (LiveSwitch::Holding())
+        return;
+
     LOG_DEBUG("");
 
     auto currentFeature = State::Instance().currentFeature;

@@ -1567,10 +1567,9 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
     if (!dxgiBacked)
         DeferredRelease::Process();
 
-    // The limit counts presented frames, the FG output presents its generated frames from the game's present
-    // The DX12 FG swapchain's present limits interop presents
-    if (result >= VK_SUCCESS && !interopPresent && !State::Instance().reflexLimitsFps &&
-        !InputCommon::can_limit_fps())
+    // DXGI-backed FG and Vulkan-to-DX12 interop pace their own swapchain.
+    if (result >= VK_SUCCESS && !interopPresent && !(dxgiBacked && State::Instance().activeFgOutput != FGOutput::NoFG) &&
+        !State::Instance().reflexLimitsFps && !InputCommon::can_limit_fps())
         FrameLimit::sleep(fgPresent && fg->IsActive() && !fg->IsPaused());
 
     if (fgPresent)

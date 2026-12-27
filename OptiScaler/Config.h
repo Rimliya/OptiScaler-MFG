@@ -209,11 +209,9 @@ enum class Scaler : uint32_t
 {
     FSR1 = 0,
     Bicubic = 1,
-    CatmullRom = 2,
-    Lanczos2 = 3,
+    // Don't reuse 2, 3, 5 and 6. Older ini files have them for scalers that no longer exist, Config::Reload maps
+    // them to the remaining ones
     Lanczos3 = 4,
-    Kaiser2 = 5,
-    Kaiser3 = 6,
     Magic = 7,
     Count
 };
@@ -474,9 +472,18 @@ class Config
     CustomOptional<int> BabaNeuralDebugView { 0 };         // 0 = normal, 1 = sharpening map, 2 = residual map
 
     // OptiSharpen
-    // 0 = Natural D10, 1 = B50-E1, 2 = Crisp D10 p50, 3 = GT-16-Rich (fp32 on Dx11, fp16 packed on Dx12 / Vulkan)
-    CustomOptional<int> OptiSharpenModel { 0 };
-    CustomOptional<int> OptiSharpenDebugView { 0 }; // 0 = normal, 1 = sharpening map, 2 = change magnitude
+    // 0 = Natural D10, 1 = B50-E1, 2 = Crisp D10 p50 (fp32 on Dx11, fp16 packed on Dx12 / Vulkan)
+    CustomOptional<int> OptiSharpenModel { 1 };
+    CustomOptional<int> OptiSharpenDebugView { 0 };    // 0 = normal, 1 = sharpening map, 2 = change magnitude
+    CustomOptional<float> OptiSharpenTexture { 1.5f }; // 0 = off, 1.5 = light, 2.9 = strong
+#ifdef OPTI_LIMITER_TEST
+    // B50-E1 limiter comparison, test builds only. 0 = production, 1 = Low-P off, 2 = Low-P, HC and HM off
+    CustomOptional<int> LimiterPreset { 0 };
+    CustomOptional<bool> LimiterShowPreset { true };
+    CustomOptional<float, NoDefault> LimiterSharpness[3]; // Per preset, no value means Sharpness
+    static constexpr const char* LimiterSharpnessKeys[3] = { "LimiterSharpnessProduction", "LimiterSharpnessLowPOff",
+                                                             "LimiterSharpnessAllOff" };
+#endif
 
     // MAS
     CustomOptional<bool> MotionSharpnessEnabled { false };
@@ -759,6 +766,7 @@ class Config
     CustomOptional<bool> FGHudlessValidNow { false };
     CustomOptional<bool> FGOnlyAcceptFirstHudless { false };
     CustomOptional<bool, SoftDefault> FGPreserveSwapChain { true };
+    CustomOptional<bool, SoftDefault> FGLiveSwitching { true };
     CustomOptional<bool, SoftDefault> FGSkipResizeBuffers { false };
     CustomOptional<bool> FGModifyBufferState { false };
     CustomOptional<bool> FGModifySCIndex { false };
@@ -858,9 +866,10 @@ class Config
     CustomOptional<int, NoDefault>
         FGDLSSGOverrideInterpolationCount; // For overriding game's value sent to SL, could be Nvngx FG, could be noFG
                                            // but someone just uses real DLSSG
-    CustomOptional<bool> FGDLSSGOverrideForceDMFG { false };   // Overrides game's DLSSG mode to Dynamic
-    CustomOptional<bool> FGDLSSGForceDMFG { false };           // Overrides Opti's DLSSG mode to Dynamic
-    CustomOptional<float> FGDLSSGFramerateTargetDMFG { 0.0f }; // 0.0 means auto-detects the display refresh rate
+    CustomOptional<bool> FGDLSSGOverrideForceDMFG { false };       // Overrides game's DLSSG mode to Dynamic
+    CustomOptional<bool> FGDLSSGForceDMFG { false };               // Overrides Opti's DLSSG mode to Dynamic
+    CustomOptional<float> FGDLSSGFramerateTargetDMFG { 0.0f };     // 0.0 means auto-detects the display refresh rate
+    CustomOptional<bool> FGDLSSGFullscreenMenuDetection { false }; // For Opti's own SL instance, real DLSSG only
     CustomOptional<bool> FGDLSSGDynamicMFG { false }; // OptiScaler's Dynamic MFG, up to FGDLSSGInterpolationCount
     CustomOptional<int> FGDLSSGRoundingDMFG { 1 };    // 0 at most, 1 around, 2 at least the target
     CustomOptional<bool> FGDLSSGTargetAsCapDMFG { false }; // The Dynamic MFG target is also the FPS limit

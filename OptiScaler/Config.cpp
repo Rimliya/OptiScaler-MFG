@@ -6,6 +6,7 @@
 
 #include "nvapi/fakenvapi.h"
 #include <misc/IdentifyGpu.h>
+#include <framegen/live/LiveSwitch.h>
 
 #include <SimpleIni.h>
 
@@ -101,9 +102,12 @@ bool Config::Reload(std::filesystem::path iniPath)
             CustomFGInput.set_from_config(readString("FrameGen", "CustomFGInput"));
             FGOutput.set_from_config(readString("FrameGen", "FGOutput").transform(CodeToEnum<enum FGOutput>));
 
-            const bool canUseNvngxReplacement = FGInput.value_or_default() == FGInput::NvngxFG ||
-                                                FGOutput.value_or_default() == FGOutput::DLSSG ||
-                                                FGOutput.value_or_default() == FGOutput::FlipMeter;
+            FGLiveSwitching.set_from_config(readBool("FrameGen", "LiveSwitching"));
+
+            // With live switching the DLSSG output can still be picked later
+            const bool canUseNvngxReplacement =
+                FGInput.value_or_default() == FGInput::NvngxFG || FGOutput.value_or_default() == FGOutput::DLSSG ||
+                FGOutput.value_or_default() == FGOutput::FlipMeter || FGLiveSwitching.value_or_default();
 
             if (auto FGNvngxReplacementString = readString("FrameGen", "FGNvngxReplacement");
                 canUseNvngxReplacement && FGNvngxReplacementString.has_value())
@@ -264,6 +268,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             FGDLSSGFramerateTargetDMFG.set_from_config(readFloat("DLSSG", "FramerateTargetDMFG"));
             FGDLSSGOverrideForceDMFG.set_from_config(readBool("DLSSG", "OverrideForceDMFG"));
             FGDLSSGForceDMFG.set_from_config(readBool("DLSSG", "ForceDMFG"));
+            FGDLSSGFullscreenMenuDetection.set_from_config(readBool("DLSSG", "FullscreenMenuDetection"));
 
             FGDLSSGDynamicMFG.set_from_config(readBool("DLSSG", "DynamicMFG"));
             FGDLSSGRoundingDMFG.set_from_config(readInt("DLSSG", "RoundingDMFG"));
@@ -608,10 +613,26 @@ bool Config::Reload(std::filesystem::path iniPath)
                 BabaNeuralDebugView.set_from_config(std::clamp(setting.value(), 0, 2));
 
             if (auto setting = readInt("CAS", "OptiSharpenModel"); setting.has_value())
-                OptiSharpenModel.set_from_config(std::clamp(setting.value(), 0, 3));
+                OptiSharpenModel.set_from_config(std::clamp(setting.value(), 0, 2));
 
             if (auto setting = readInt("CAS", "OptiSharpenDebugView"); setting.has_value())
                 OptiSharpenDebugView.set_from_config(std::clamp(setting.value(), 0, 2));
+
+            if (auto setting = readFloat("CAS", "OptiSharpenTexture"); setting.has_value())
+                OptiSharpenTexture.set_from_config(std::clamp(setting.value(), 0.0f, 3.0f));
+
+#ifdef OPTI_LIMITER_TEST
+            if (auto setting = readInt("CAS", "LimiterPreset"); setting.has_value())
+                LimiterPreset.set_from_config(std::clamp(setting.value(), 0, 2));
+
+            LimiterShowPreset.set_from_config(readBool("CAS", "LimiterShowPreset"));
+
+            for (int i = 0; i < 3; i++)
+            {
+                if (auto setting = readFloat("CAS", LimiterSharpnessKeys[i]); setting.has_value())
+                    LimiterSharpness[i].set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
+            }
+#endif
 
             MotionSharpnessDebug.set_from_config(readBool("CAS", "SharpenerDebug"));
         }
@@ -645,9 +666,26 @@ bool Config::Reload(std::filesystem::path iniPath)
             OutputScalingEnabled.set_from_config(readBool("OutputScaling", "Enabled"));
 
             if (auto v = readEnum<Scaler>("OutputScaling", "Downscaler"))
+            {
+                // Values from older ini files, these scalers no longer exist. Use the remaining one closest in look
+                switch (static_cast<uint32_t>(*v))
+                {
+                case 2: // Catmull-Rom
+                case 3: // Lanczos2
+                case 5: // Kaiser2
+                    v = Scaler::Bicubic;
+                    break;
+                case 6: // Kaiser3
+                    v = Scaler::Lanczos3;
+                    break;
+                }
+
                 OutputScalingDownscaler.set_from_config(*v);
+            }
             else
+            {
                 OutputScalingDownscaler.reset();
+            }
 
             if (auto setting = readFloat("OutputScaling", "Multiplier"); setting.has_value())
                 OutputScalingMultiplier.set_from_config(std::clamp(setting.value(), 0.5f, 3.0f));
@@ -1478,6 +1516,8 @@ bool Config::SaveIni()
                      GetBoolValue(Instance()->FGOnlyAcceptFirstHudless.value_for_config()).c_str());
         ini.SetValue("FrameGen", "PreserveSwapChain",
                      GetBoolValue(Instance()->FGPreserveSwapChain.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "LiveSwitching",
+                     GetBoolValue(Instance()->FGLiveSwitching.value_for_config()).c_str());
         ini.SetValue("FrameGen", "SkipResizeBuffers",
                      GetBoolValue(Instance()->FGSkipResizeBuffers.value_for_config()).c_str());
         ini.SetValue("FrameGen", "ModifyBufferState",
@@ -1565,6 +1605,8 @@ bool Config::SaveIni()
         ini.SetValue("DLSSG", "OverrideForceDMFG",
                      GetBoolValue(Instance()->FGDLSSGOverrideForceDMFG.value_for_config()).c_str());
         ini.SetValue("DLSSG", "ForceDMFG", GetBoolValue(Instance()->FGDLSSGForceDMFG.value_for_config()).c_str());
+        ini.SetValue("DLSSG", "FullscreenMenuDetection",
+                     GetBoolValue(Instance()->FGDLSSGFullscreenMenuDetection.value_for_config()).c_str());
         ini.SetValue("DLSSG", "DynamicMFG", GetBoolValue(Instance()->FGDLSSGDynamicMFG.value_for_config()).c_str());
         ini.SetValue("DLSSG", "RoundingDMFG",
                      GetIntValue(Instance()->FGDLSSGRoundingDMFG.value_for_config()).c_str());
@@ -1836,6 +1878,20 @@ bool Config::SaveIni()
         ini.SetValue("CAS", "OptiSharpenModel", GetIntValue(Instance()->OptiSharpenModel.value_for_config()).c_str());
         ini.SetValue("CAS", "OptiSharpenDebugView",
                      GetIntValue(Instance()->OptiSharpenDebugView.value_for_config()).c_str());
+        ini.SetValue("CAS", "OptiSharpenTexture",
+                     GetFloatValue(Instance()->OptiSharpenTexture.value_for_config()).c_str());
+
+#ifdef OPTI_LIMITER_TEST
+        ini.SetValue("CAS", "LimiterPreset", GetIntValue(Instance()->LimiterPreset.value_for_config()).c_str());
+        ini.SetValue("CAS", "LimiterShowPreset",
+                     GetBoolValue(Instance()->LimiterShowPreset.value_for_config()).c_str());
+
+        for (int i = 0; i < 3; i++)
+        {
+            ini.SetValue("CAS", LimiterSharpnessKeys[i],
+                         GetFloatValue(Instance()->LimiterSharpness[i].value_for_config()).c_str());
+        }
+#endif
 
         ini.SetValue("CAS", "SharpenerDebug",
                      GetBoolValue(Instance()->MotionSharpnessDebug.value_for_config()).c_str());
@@ -2331,6 +2387,10 @@ bool Config::FGFollowsGame() const { return !FGEnabled.has_value() && FGCanFollo
 
 bool Config::IsFGEnabled() const
 {
+    // Held off until the live switch is done
+    if (LiveSwitch::Holding())
+        return false;
+
     // Force DMFG overrides the FG mode
     if (FGDLSSGForceDMFG.value_or_default() && State::Instance().activeFgOutput == FGOutput::DLSSG)
         return true;

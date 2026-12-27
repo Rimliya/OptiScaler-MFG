@@ -19,6 +19,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <imgui/ImGuiNotify.hpp>
+#include <misc/FeatureInUse.h>
 #include <misc/IdentifyGpu.h>
 
 static ID3D11Device* D3D11Device = nullptr;
@@ -514,7 +515,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_CreateFeature(ID3D11DeviceContext
         if (Config::Instance()->DLSSEnabled.value_or_default() && NVNGXProxy::InitDx11(D3D11Device) &&
             NVNGXProxy::D3D11_CreateFeature() != nullptr)
         {
-            auto result = NVNGXProxy::D3D11_CreateFeature()(InDevCtx, InFeatureID, InParameters, OutHandle);
+            auto result = Util::RunWithStackHeadroom(
+                [&] { return NVNGXProxy::D3D11_CreateFeature()(InDevCtx, InFeatureID, InParameters, OutHandle); });
             LOG_INFO("D3D11_CreateFeature result for ({0}): {1:X}", (int) InFeatureID, (UINT) result);
             return result;
         }
@@ -620,11 +622,11 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_ReleaseFeature(NVSDK_NGX_Handle* 
         }
     }
 
-    if (State::Instance().currentFG != nullptr && State::Instance().activeFgInput == FGInput::Upscaler &&
-        IsFGSourceFeature(handleId))
+    if (auto fg = State::Instance().currentFG;
+        fg != nullptr && State::Instance().activeFgInput == FGInput::Upscaler && IsFGSourceFeature(handleId))
     {
         State::Instance().fgChanged = true;
-        State::Instance().currentFG->DestroyFGContext();
+        fg->DestroyFGContext();
         State::Instance().clearCapturedHudlesses = true;
         UpscalerInputsDx11wDx12::Reset();
     }
@@ -644,6 +646,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_ReleaseFeature(NVSDK_NGX_Handle* 
 
         if (deviceContext == State::Instance().currentFeature)
             State::Instance().currentFeature = nullptr;
+
+        FeatureInUse::WaitUntilUnused();
 
         Dx11Contexts[handleId].feature.reset();
         auto it = std::find_if(Dx11Contexts.begin(), Dx11Contexts.end(),
